@@ -10,6 +10,7 @@ import { PlanFeaturesView } from '@/modules/platform-saas/subscription-system/vi
 import { PlanFeaturesPickPlanView } from '@/shared/components/PlaceholderViews';
 import { resolveStaffTarget } from '@/platform/merchant-frame/merchant-routes';
 import { OrderPaymentsView } from '@/modules/restaurant-operations/pos/views/OrderPaymentsView';
+import { PayrollRunsView } from '@/components/MerchantFrame/views/finance-hr/payrolls/PayrollRunsView';
 import { PaymentGatewayConfigsView } from '@/modules/restaurant-operations/pos/views/PaymentGatewayConfigsView';
 import { PaymentTerminalsView } from '@/modules/restaurant-operations/pos/views/PaymentTerminalsView';
 import { CompaniesHubView } from '@/components/MerchantFrame/views/platform-saas/companies/CompaniesHubView';
@@ -84,6 +85,8 @@ describe('merchant view registry', () => {
     expect(viewFor('order-payments').type).toBe(OrderPaymentsView);
     expect(viewFor('payment-gateway-configs').type).toBe(PaymentGatewayConfigsView);
     expect(viewFor('payment-terminals').type).toBe(PaymentTerminalsView);
+    expect(viewFor('payroll-runs').type).toBe(PayrollRunsView);
+    expect(viewFor('/finance-hr/payrolls/runs').type).toBe(PayrollRunsView);
   });
 });
 

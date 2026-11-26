@@ -15,4 +15,8 @@ export * from './PayrollTaxDetailHeader';
 export * from './PayrollTaxDetailGrid';
 export * from './PayrollTaxDetailQuickLaunch';
 export * from './PayrollTaxDetailView';
+export * from './PayrollRunsHeader';
+export * from './PayrollRunsGrid';
+export * from './PayrollRunsQuickLaunch';
+export * from './PayrollRunsView';
 

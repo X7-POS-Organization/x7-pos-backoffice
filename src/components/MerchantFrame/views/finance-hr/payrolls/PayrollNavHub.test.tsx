@@ -142,6 +142,55 @@ describe('PayrollNavHub', () => {
     expect(taxTab.querySelector('[data-testid="active-tab-underline"]')).toBeInTheDocument();
   });
 
+  it('highlights PAYROLL TAX DETAIL as active view with corporate red styling (Acceptance Criteria)', () => {
+    render(<PayrollNavHub activeTab="payroll-tax-detail" />);
+
+    const taxTab = screen.getByTestId('nav-tab-payroll-tax-detail');
+    expect(taxTab).toHaveAttribute('aria-selected', 'true');
+    expect(taxTab).toHaveAttribute('aria-current', 'page');
+    expect(taxTab).toHaveAttribute('data-active', 'true');
+    expect(taxTab.className).toContain('font-bold');
+    expect(taxTab.className).toContain('text-white');
+
+    // Corporate red underline indicator
+    const underline = taxTab.querySelector('[data-testid="active-tab-underline"]');
+    expect(underline).toBeInTheDocument();
+    expect(underline?.className).toContain('bg-[#ae001a]');
+
+    // Corporate red icon accent
+    const icon = taxTab.querySelector('.material-symbols-outlined');
+    expect(icon?.className).toContain('text-[#ae001a]');
+
+    // Sibling tabs are not active
+    expect(screen.getByTestId('nav-tab-payroll-runs')).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByTestId('nav-tab-payroll-entries')).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByTestId('nav-tab-payroll-adjustments')).toHaveAttribute('aria-selected', 'false');
+  });
+
+  it('normalizes shorthand activeTab "tax-detail" or "tax"', () => {
+    const { rerender } = render(<PayrollNavHub activeTab="tax-detail" />);
+    const taxTab = screen.getByTestId('nav-tab-payroll-tax-detail');
+    expect(taxTab).toHaveAttribute('aria-selected', 'true');
+
+    rerender(<PayrollNavHub activeTab="tax" />);
+    expect(taxTab).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('allows user to return to Payroll Runs or Entries immediately from Tax Detail view', () => {
+    const handleNavigate = vi.fn();
+    render(<PayrollNavHub activeTab="payroll-tax-detail" onNavigate={handleNavigate} />);
+
+    // Return to Payroll Runs immediately
+    const runsTab = screen.getByTestId('nav-tab-payroll-runs');
+    fireEvent.click(runsTab);
+    expect(handleNavigate).toHaveBeenCalledWith('payroll-runs', '/finance-hr/payrolls/runs');
+
+    // Return to Payroll Entries immediately
+    const entriesTab = screen.getByTestId('nav-tab-payroll-entries');
+    fireEvent.click(entriesTab);
+    expect(handleNavigate).toHaveBeenCalledWith('payroll-entries', '/finance-hr/payrolls/entries');
+  });
+
   it('allows explicit activeTab to override currentRoute', () => {
     render(
       <PayrollNavHub
@@ -256,5 +305,84 @@ describe('PayrollNavHub', () => {
     expect(screen.getByTestId('nav-tab-payroll-runs')).toBeInTheDocument();
     expect(screen.getByTestId('nav-tab-payroll-entries')).toBeInTheDocument();
     expect(screen.queryByTestId('nav-tab-payroll-adjustments')).toBeNull();
+  });
+
+  // ── Acceptance Criteria: Highlights PAYROLL RUNS tab as active route state ─
+  describe('Acceptance Criteria: Highlights PAYROLL RUNS tab as active route state', () => {
+    it('highlights PAYROLL RUNS tab as active when activeTab is payroll-runs', () => {
+      render(<PayrollNavHub activeTab="payroll-runs" />);
+
+      const runsTab = screen.getByTestId('nav-tab-payroll-runs');
+      expect(runsTab).toHaveAttribute('aria-selected', 'true');
+      expect(runsTab).toHaveAttribute('aria-current', 'page');
+      expect(runsTab).toHaveAttribute('data-active', 'true');
+      expect(runsTab.className).toContain('font-bold');
+      expect(runsTab.className).toContain('text-white');
+
+      // Corporate red underline indicator
+      const underline = runsTab.querySelector('[data-testid="active-tab-underline"]');
+      expect(underline).toBeInTheDocument();
+      expect(underline?.className).toContain('bg-[#ae001a]');
+
+      // Material Symbol view_list icon colored in corporate red
+      const icon = runsTab.querySelector('.material-symbols-outlined');
+      expect(icon?.textContent).toContain('view_list');
+      expect(icon?.className).toContain('text-[#ae001a]');
+
+      // Sibling tabs are inactive
+      expect(screen.getByTestId('nav-tab-payroll-entries')).toHaveAttribute('aria-selected', 'false');
+      expect(screen.getByTestId('nav-tab-payroll-adjustments')).toHaveAttribute('aria-selected', 'false');
+      expect(screen.getByTestId('nav-tab-payroll-tax-detail')).toHaveAttribute('aria-selected', 'false');
+    });
+
+    it('highlights PAYROLL RUNS tab as active when currentRoute is /finance-hr/payrolls/runs', () => {
+      render(<PayrollNavHub currentRoute="/finance-hr/payrolls/runs" />);
+
+      const runsTab = screen.getByTestId('nav-tab-payroll-runs');
+      expect(runsTab).toHaveAttribute('aria-selected', 'true');
+      expect(runsTab).toHaveAttribute('aria-current', 'page');
+      expect(runsTab.querySelector('[data-testid="active-tab-underline"]')).toBeInTheDocument();
+
+      const routeIndicator = screen.getByTestId('payroll-nav-route-indicator');
+      expect(routeIndicator).toHaveTextContent('/finance-hr/payrolls/runs');
+    });
+
+    it('normalizes shorthand activeTab "runs" or route with query params', () => {
+      const { rerender } = render(<PayrollNavHub activeTab="runs" />);
+      const runsTab = screen.getByTestId('nav-tab-payroll-runs');
+      expect(runsTab).toHaveAttribute('aria-selected', 'true');
+
+      rerender(<PayrollNavHub currentRoute="/finance-hr/payrolls/runs?companyId=10" />);
+      expect(runsTab).toHaveAttribute('aria-selected', 'true');
+    });
+
+    it('navigates seamlessly across all payroll sub-modules from Payroll Runs tab', () => {
+      const handleNavigate = vi.fn();
+      const handleTabChange = vi.fn();
+
+      render(
+        <PayrollNavHub
+          activeTab="payroll-runs"
+          currentRoute="/finance-hr/payrolls/runs"
+          onNavigate={handleNavigate}
+          onTabChange={handleTabChange}
+        />,
+      );
+
+      // Click Entries
+      fireEvent.click(screen.getByTestId('nav-tab-payroll-entries'));
+      expect(handleNavigate).toHaveBeenCalledWith('payroll-entries', '/finance-hr/payrolls/entries');
+      expect(handleTabChange).toHaveBeenCalledWith('payroll-entries');
+
+      // Click Adjustments
+      fireEvent.click(screen.getByTestId('nav-tab-payroll-adjustments'));
+      expect(handleNavigate).toHaveBeenCalledWith('payroll-adjustments', '/finance-hr/payrolls/adjustments');
+      expect(handleTabChange).toHaveBeenCalledWith('payroll-adjustments');
+
+      // Click Tax Detail
+      fireEvent.click(screen.getByTestId('nav-tab-payroll-tax-detail'));
+      expect(handleNavigate).toHaveBeenCalledWith('payroll-tax-detail', '/finance-hr/payrolls/tax-detail');
+      expect(handleTabChange).toHaveBeenCalledWith('payroll-tax-detail');
+    });
   });
 });
