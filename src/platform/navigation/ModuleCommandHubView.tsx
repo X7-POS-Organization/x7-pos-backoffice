@@ -755,7 +755,7 @@ const KNOWN_CARD_METADATA: Record<string, CardMetadata> = {
     subtitle: 'STATUTORY CONTRIBUTIONS & TAX',
     description: 'Audit statutory income tax withholdings, social security contributions, and employer tax liabilities.',
     badge: 'Tax Withholdings Active',
-    badgeVariant: 'zinc',
+    badgeVariant: 'emerald',
   },
 
   // ---- Financial Engine ----

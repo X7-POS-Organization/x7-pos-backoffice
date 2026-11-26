@@ -11,4 +11,8 @@ export * from './PayrollAdjustmentsGrid';
 export * from './PayrollAdjustmentsQuickLaunch';
 export * from './PayrollAdjustmentsView';
 export * from './NewPayrollAdjustmentModal';
+export * from './PayrollTaxDetailHeader';
+export * from './PayrollTaxDetailGrid';
+export * from './PayrollTaxDetailQuickLaunch';
+export * from './PayrollTaxDetailView';
 

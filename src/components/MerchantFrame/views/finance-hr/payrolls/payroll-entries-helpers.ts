@@ -6,7 +6,15 @@ import type {
   PayrollEntry,
   PayrollMetrics,
   PayrollNavHubItem,
+  PayrollRun,
+  PayrollRunStatus,
+  PayrollRunsMetrics,
   PayrollSubModuleId,
+  PayrollTaxDetail,
+  PayrollTaxLine,
+  PayrollTaxMetrics,
+  PayrollTaxType,
+  TaxComplianceVerificationResult,
 } from './types';
 
 /**
@@ -359,7 +367,7 @@ export const resolveActivePayrollTab = (
   currentRoute?: string,
 ): PayrollSubModuleId => {
   if (activeTab) {
-    const tabLower = activeTab.toLowerCase();
+    const tabLower = activeTab.toLowerCase().trim();
     if (tabLower.includes('adjustment')) return 'payroll-adjustments';
     if (tabLower.includes('tax')) return 'payroll-tax-detail';
     if (tabLower.includes('run')) return 'payroll-runs';
@@ -368,7 +376,7 @@ export const resolveActivePayrollTab = (
   }
 
   if (currentRoute) {
-    const routeLower = currentRoute.toLowerCase();
+    const routeLower = currentRoute.toLowerCase().split('?')[0].split('#')[0].replace(/\/+$/, '');
     if (
       routeLower.includes('adjustment') ||
       routeLower.includes('/payrolls/adjustments') ||
@@ -387,7 +395,9 @@ export const resolveActivePayrollTab = (
     if (
       routeLower.includes('payroll-run') ||
       routeLower.includes('/payrolls/runs') ||
-      routeLower.endsWith('/runs')
+      routeLower.includes('/payroll/runs') ||
+      routeLower.endsWith('/runs') ||
+      routeLower.endsWith('/payroll-runs')
     ) {
       return 'payroll-runs';
     }
@@ -681,7 +691,790 @@ export const downloadAdjustmentsReportCsv = (
   return csvContent;
 };
 
+/**
+ * Parses numeric or string percentage rates safely into whole percentage numbers (e.g. 15 for 15%).
+ */
+export const parseTaxRateValue = (val: unknown): number => {
+  if (typeof val === 'number') {
+    if (isNaN(val)) return 0;
+    return val > 0 && val < 1 ? val * 100 : val;
+  }
+  if (typeof val === 'string') {
+    const hasPercent = val.includes('%');
+    const cleaned = val.replace(/[^0-9.-]+/g, '');
+    const parsed = parseFloat(cleaned);
+    if (isNaN(parsed)) return 0;
+    if (parsed > 0 && parsed < 1 && !hasPercent) return parsed * 100;
+    return parsed;
+  }
+  return 0;
+};
 
+/**
+ * Extracts the collaborator name from a payroll tax line across supported schemas.
+ */
+export const getPayrollTaxCollaboratorName = (taxLine: PayrollTaxLine): string => {
+  if (taxLine.collaborator_name && String(taxLine.collaborator_name).trim()) {
+    return String(taxLine.collaborator_name).trim();
+  }
+  if (taxLine.collaborator?.name && String(taxLine.collaborator.name).trim()) {
+    return String(taxLine.collaborator.name).trim();
+  }
+  if (taxLine.collaborator?.first_name || taxLine.collaborator?.last_name) {
+    return `${taxLine.collaborator.first_name ?? ''} ${taxLine.collaborator.last_name ?? ''}`.trim();
+  }
+  return '';
+};
+
+/**
+ * Computes top-level summary metrics derived from the active PayrollTaxLine dataset:
+ * - Total Tax Volume ($): SUM(tax_amount)
+ * - Average Tax Rate (%): Average rate across tax lines with rate, or totalTaxVolume / totalTaxableAmount * 100
+ * - Total Tax Lines Count: count of tax lines
+ * - Breakdown: Income Tax, Social Security, Healthcare, Total Taxes Withheld
+ */
+export const calculatePayrollTaxMetrics = (taxLines: PayrollTaxLine[]): PayrollTaxMetrics => {
+  let totalTaxVolume = 0;
+  let totalTaxableVolume = 0;
+  let totalIncomeTax = 0;
+  let totalSocialSecurity = 0;
+  let totalHealthcare = 0;
+  let totalWithheld = 0;
+
+  let sumRates = 0;
+  let rateCount = 0;
+
+  for (const line of taxLines) {
+    if (line.deleted_at) continue;
+
+    const taxAmount = parseMonetaryValue(line.tax_amount ?? line.amount);
+    const taxableAmount = parseMonetaryValue(line.taxable_amount);
+    const withheld = line.withheld_amount !== undefined
+      ? parseMonetaryValue(line.withheld_amount)
+      : taxAmount;
+
+    totalTaxVolume += taxAmount;
+    totalTaxableVolume += taxableAmount;
+    totalWithheld += withheld;
+
+    // Parse rate if available
+    const rawRate = line.rate ?? line.tax_rate;
+    if (rawRate !== undefined && rawRate !== null && rawRate !== '') {
+      sumRates += parseTaxRateValue(rawRate);
+      rateCount++;
+    }
+
+    // Segment by tax_type
+    const rawType = String(line.tax_type ?? '').toUpperCase();
+    if (rawType.includes('INCOME')) {
+      totalIncomeTax += taxAmount;
+    } else if (rawType.includes('SOCIAL') || rawType.includes('FICA') || rawType.includes('SEC')) {
+      totalSocialSecurity += taxAmount;
+    } else if (rawType.includes('HEALTH') || rawType.includes('MEDICARE') || rawType.includes('CARE')) {
+      totalHealthcare += taxAmount;
+    }
+  }
+
+  // Calculate Average Tax Rate (%)
+  let averageTaxRate = 0;
+  if (rateCount > 0) {
+    averageTaxRate = sumRates / rateCount;
+  } else if (totalTaxableVolume > 0) {
+    averageTaxRate = (totalTaxVolume / totalTaxableVolume) * 100;
+  }
+
+  return {
+    totalTaxVolume,
+    averageTaxRate,
+    totalTaxLinesCount: taxLines.filter((l) => !l.deleted_at).length,
+    totalIncomeTax,
+    totalSocialSecurity,
+    totalHealthcare,
+    totalWithheld,
+    totalTaxableVolume,
+  };
+};
+
+/**
+ * Normalizes tax type string for comparison.
+ */
+export const normalizeTaxType = (taxType: string): string => {
+  return taxType
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, '_');
+};
+
+/**
+ * Filters payroll tax lines across search queries and tax_type.
+ */
+export const filterPayrollTaxLines = (
+  taxLines: PayrollTaxLine[],
+  search = '',
+  taxType = 'ALL',
+): PayrollTaxLine[] => {
+  const normalizedSearch = search.trim().toLowerCase();
+  const normalizedType = normalizeTaxType(taxType);
+
+  return taxLines.filter((line) => {
+    if (line.deleted_at) return false;
+
+    // Filter by tax_type
+    if (normalizedType !== 'ALL') {
+      const lineType = normalizeTaxType(String(line.tax_type ?? ''));
+      const lineName = String(line.tax_name ?? '').toUpperCase();
+      
+      const typeMatches =
+        lineType === normalizedType ||
+        lineType.includes(normalizedType) ||
+        normalizedType.includes(lineType) ||
+        lineName.includes(normalizedType);
+
+      if (!typeMatches) {
+        return false;
+      }
+    }
+
+    // Filter by search query
+    if (normalizedSearch) {
+      const collaboratorName = getPayrollTaxCollaboratorName(line).toLowerCase();
+      const taxName = String(line.tax_name ?? '').toLowerCase();
+      const desc = String(line.description ?? '').toLowerCase();
+      const jurisdiction = String(line.jurisdiction ?? '').toLowerCase();
+      const lineId = String(line.id ?? '').toLowerCase();
+      const authority = String(line.tax_authority ?? '').toLowerCase();
+
+      const searchMatches =
+        collaboratorName.includes(normalizedSearch) ||
+        taxName.includes(normalizedSearch) ||
+        desc.includes(normalizedSearch) ||
+        jurisdiction.includes(normalizedSearch) ||
+        lineId.includes(normalizedSearch) ||
+        authority.includes(normalizedSearch);
+
+      if (!searchMatches) {
+        return false;
+      }
+    }
+
+    return true;
+  });
+};
+
+/**
+ * Checks if a payroll tax detail / line is soft-deleted.
+ */
+export const isPayrollTaxDetailSoftDeleted = (tax: PayrollTaxDetail | PayrollTaxLine): boolean => {
+  return tax.deleted_at !== undefined && tax.deleted_at !== null && tax.deleted_at !== '';
+};
+
+/**
+ * Formats a tax rate or percentage into a standardized percentage string, e.g. 19.00%.
+ */
+export const formatTaxRate = (rate: number | string | undefined | null): string => {
+  if (rate === undefined || rate === null || rate === '') return '0.00%';
+  const num = parseTaxRateValue(rate);
+  return `${num.toFixed(2)}%`;
+};
+
+/**
+ * Returns a human-friendly label for a tax type.
+ */
+export const formatTaxTypeLabel = (taxType: string): string => {
+  const norm = normalizeTaxType(taxType);
+  if (norm.includes('INCOME')) return 'Income Tax';
+  if (norm.includes('SOCIAL') || norm.includes('FICA') || norm.includes('SEC')) return 'Social Security';
+  if (norm.includes('HEALTH') || norm.includes('MEDICARE') || norm.includes('CARE')) return 'Healthcare';
+  if (norm.includes('WITHHOLD')) return 'Withholding';
+  return taxType
+    .replace(/_/g, ' ')
+    .toLowerCase()
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+};
+
+/**
+ * Generates CSV content for a tax filing audit report.
+ */
+export const generateTaxFilingReportCsv = (
+  taxes: (PayrollTaxDetail | PayrollTaxLine)[],
+): string => {
+  const headers = [
+    'TAX_ID',
+    'PAYROLL_ENTRY_ID',
+    'COLLABORATOR',
+    'TAX_TYPE',
+    'TAX_RULE_NAME',
+    'RATE_PERCENT',
+    'AMOUNT',
+    'TAXABLE_AMOUNT',
+    'JURISDICTION',
+    'STATUS',
+    'ACCRUAL_DATE',
+  ];
+
+  const escapeCsv = (val: unknown): string => {
+    if (val === undefined || val === null) return '';
+    const str = String(val).trim();
+    if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+
+  const rows = taxes.map((tax) => {
+    const colName =
+      tax.collaborator_name ||
+      tax.collaborator?.name ||
+      (tax.collaborator_id ? `Collaborator #${tax.collaborator_id}` : '');
+
+    const rateVal = formatTaxRate(tax.percentage ?? tax.rate ?? tax.tax_rate);
+    const amtVal = parseMonetaryValue(tax.amount ?? tax.tax_amount).toFixed(2);
+    const taxableVal =
+      tax.taxable_amount !== undefined ? parseMonetaryValue(tax.taxable_amount).toFixed(2) : '';
+
+    return [
+      escapeCsv(tax.id),
+      escapeCsv(tax.payroll_entry_id || ''),
+      escapeCsv(colName),
+      escapeCsv(tax.tax_type),
+      escapeCsv(tax.tax_name || tax.description || ''),
+      escapeCsv(rateVal),
+      escapeCsv(amtVal),
+      escapeCsv(taxableVal),
+      escapeCsv(tax.jurisdiction || 'Federal'),
+      escapeCsv(isPayrollTaxDetailSoftDeleted(tax) ? 'SOFT-DELETED' : tax.status || 'ACTIVE'),
+      escapeCsv(tax.created_at || ''),
+    ].join(',');
+  });
+
+  return [headers.join(','), ...rows].join('\n');
+};
+
+/**
+ * Triggers a browser download of the tax filing report CSV.
+ */
+export const downloadTaxFilingReportCsv = (
+  taxes: (PayrollTaxDetail | PayrollTaxLine)[],
+  filename = `payroll_tax_filing_report_${new Date().toISOString().slice(0, 10)}.csv`,
+): string => {
+  const csvContent = generateTaxFilingReportCsv(taxes);
+  if (typeof document !== 'undefined') {
+    const encodedUri = 'data:text/csv;charset=utf-8,\uFEFF' + encodeURIComponent(csvContent);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', filename);
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+  return csvContent;
+};
+
+/**
+ * Recalculates tax withholdings for all or selected tax details.
+ */
+export const recalculateTaxDetails = (
+  taxes: (PayrollTaxDetail | PayrollTaxLine)[],
+  selectedIds?: (string | number)[],
+): PayrollTaxDetail[] => {
+  const hasSelection = selectedIds !== undefined && selectedIds.length > 0;
+  const idSet = hasSelection ? new Set(selectedIds.map(String)) : null;
+
+  return taxes.map((tax) => {
+    const isTarget = !idSet || idSet.has(String(tax.id));
+    if (!isTarget || isPayrollTaxDetailSoftDeleted(tax)) {
+      return { ...(tax as PayrollTaxDetail) };
+    }
+
+    const rateVal = parseTaxRateValue(tax.percentage ?? tax.rate ?? tax.tax_rate);
+    const taxableAmt = parseMonetaryValue(tax.taxable_amount);
+    let calculatedAmount = parseMonetaryValue(tax.amount ?? tax.tax_amount);
+
+    if (taxableAmt > 0 && rateVal > 0) {
+      calculatedAmount = Math.round(taxableAmt * (rateVal / 100) * 100) / 100;
+    }
+
+    return {
+      ...(tax as PayrollTaxDetail),
+      amount: calculatedAmount,
+      tax_amount: calculatedAmount,
+      withheld_amount: calculatedAmount,
+      rate: rateVal,
+      percentage: rateVal,
+      updated_at: new Date().toISOString(),
+    };
+  });
+};
+
+/**
+ * Verifies fiscal compliance across tax details.
+ */
+export const verifyTaxCompliance = (
+  taxes: (PayrollTaxDetail | PayrollTaxLine)[],
+): TaxComplianceVerificationResult => {
+  const activeTaxes = taxes.filter((t) => !isPayrollTaxDetailSoftDeleted(t));
+  const discrepancies: string[] = [];
+  let compliantCount = 0;
+
+  for (const tax of activeTaxes) {
+    const rateVal = parseTaxRateValue(tax.percentage ?? tax.rate ?? tax.tax_rate);
+    const taxableAmt = parseMonetaryValue(tax.taxable_amount);
+    const amountVal = parseMonetaryValue(tax.amount ?? tax.tax_amount);
+
+    let isLineCompliant = true;
+
+    if (!tax.tax_type) {
+      isLineCompliant = false;
+      discrepancies.push(`Tax record #${tax.id} is missing statutory tax_type definition.`);
+    }
+
+    if (taxableAmt > 0 && rateVal > 0) {
+      const expectedAmount = Math.round(taxableAmt * (rateVal / 100) * 100) / 100;
+      if (Math.abs(amountVal - expectedAmount) > 0.05) {
+        isLineCompliant = false;
+        discrepancies.push(
+          `Tax record #${tax.id} amount mismatch: expected $${expectedAmount.toFixed(2)}, got $${amountVal.toFixed(2)}.`,
+        );
+      }
+    }
+
+    if (isLineCompliant) {
+      compliantCount++;
+    }
+  }
+
+  const totalCount = activeTaxes.length;
+  const nonCompliantCount = totalCount - compliantCount;
+
+  return {
+    compliant: discrepancies.length === 0,
+    compliantCount,
+    nonCompliantCount,
+    totalCount,
+    discrepancies,
+  };
+};
+
+/**
+ * Valid payroll run status sequence for workflow transitions:
+ * DRAFT ➔ CALCULATED ➔ APPROVED ➔ PAID
+ */
+export const PAYROLL_RUN_STATUS_WORKFLOW = ['DRAFT', 'CALCULATED', 'APPROVED', 'PAID'] as const;
+
+/**
+ * Determines the next valid workflow status for a PayrollRun.
+ * Transition rules: DRAFT ➔ CALCULATED ➔ APPROVED ➔ PAID.
+ */
+export const getNextPayrollRunStatus = (currentStatus: string): PayrollRunStatus | null => {
+  const normalized = (currentStatus || '').toUpperCase().trim();
+  switch (normalized) {
+    case 'DRAFT':
+      return 'CALCULATED';
+    case 'CALCULATED':
+      return 'APPROVED';
+    case 'APPROVED':
+      return 'PAID';
+    case 'PAID':
+    default:
+      return null;
+  }
+};
+
+/**
+ * Validates whether a transition from currentStatus to targetStatus follows the transition rules:
+ * DRAFT ➔ CALCULATED ➔ APPROVED ➔ PAID.
+ */
+export const isValidPayrollRunStatusTransition = (
+  currentStatus: string,
+  targetStatus: string,
+): boolean => {
+  const current = (currentStatus || '').toUpperCase().trim();
+  const target = (targetStatus || '').toUpperCase().trim();
+
+  if (current === target) return true;
+  return getNextPayrollRunStatus(current) === target;
+};
+
+/**
+ * Color treatments for payroll run statuses:
+ * - Draft: Amber
+ * - Calculated: Blue
+ * - Approved: Purple
+ * - Paid: Green
+ */
+export const getPayrollRunStatusBadgeTreatment = (
+  status: string,
+): {
+  label: string;
+  colorName: 'amber' | 'blue' | 'purple' | 'green' | 'zinc';
+  badgeClass: string;
+  dotClass: string;
+} => {
+  const normalized = (status || '').toUpperCase().trim();
+
+  switch (normalized) {
+    case 'DRAFT':
+      return {
+        label: 'Draft',
+        colorName: 'amber',
+        badgeClass: 'bg-amber-50 text-amber-800 border-amber-300 ring-1 ring-amber-200/60',
+        dotClass: 'bg-amber-500',
+      };
+    case 'CALCULATED':
+      return {
+        label: 'Calculated',
+        colorName: 'blue',
+        badgeClass: 'bg-blue-50 text-blue-800 border-blue-300 ring-1 ring-blue-200/60',
+        dotClass: 'bg-blue-500',
+      };
+    case 'APPROVED':
+      return {
+        label: 'Approved',
+        colorName: 'purple',
+        badgeClass: 'bg-purple-50 text-purple-800 border-purple-300 ring-1 ring-purple-200/60',
+        dotClass: 'bg-purple-500',
+      };
+    case 'PAID':
+      return {
+        label: 'Paid',
+        colorName: 'green',
+        badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-300 ring-1 ring-emerald-200/60',
+        dotClass: 'bg-emerald-500',
+      };
+    default:
+      return {
+        label: status || 'Unknown',
+        colorName: 'zinc',
+        badgeClass: 'bg-zinc-100 text-zinc-700 border-zinc-300',
+        dotClass: 'bg-zinc-400',
+      };
+  }
+};
+
+/**
+ * Formats a date string into readable format (e.g., Nov 15, 2026 or YYYY-MM-DD).
+ */
+export const formatPayrollDate = (dateStr?: string | null): string => {
+  if (!dateStr) return '—';
+  try {
+    const d = new Date(dateStr);
+    if (isNaN(d.getTime())) return dateStr;
+    return d.toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC',
+    });
+  } catch {
+    return dateStr;
+  }
+};
+
+/**
+ * Formats an approved_at or created_at timestamp string with date and time.
+ */
+export const formatPayrollTimestamp = (timestamp?: string | null): string => {
+  if (!timestamp) return '—';
+  try {
+    const d = new Date(timestamp);
+    if (isNaN(d.getTime())) return timestamp;
+    return d.toLocaleString('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    });
+  } catch {
+    return timestamp;
+  }
+};
+
+/**
+ * Checks whether approved_at should be displayed based on run status.
+ * Acceptance criteria: Displays approved_at date timestamp when status is approved or paid.
+ */
+export const shouldDisplayApprovedAt = (status: string, approvedAt?: string | null): boolean => {
+  const normalized = (status || '').toUpperCase().trim();
+  return (normalized === 'APPROVED' || normalized === 'PAID') && !!approvedAt;
+};
+
+/**
+ * Filters PayrollRun records by search query (id, company_id, merchant_id, names) and status.
+ */
+export const filterPayrollRuns = (
+  runs: PayrollRun[],
+  searchQuery = '',
+  statusFilter: 'ALL' | PayrollRunStatus | string = 'ALL',
+): PayrollRun[] => {
+  const term = searchQuery.trim().toLowerCase();
+  const filterStatus = (statusFilter || 'ALL').toUpperCase().trim();
+
+  return runs.filter((run) => {
+    // Status filter
+    if (filterStatus !== 'ALL') {
+      const runStatus = (run.status || '').toUpperCase().trim();
+      if (runStatus !== filterStatus) return false;
+    }
+
+    // Search query
+    if (!term) return true;
+
+    const id = String(run.id || '').toLowerCase();
+    const companyId = String(run.company_id || '').toLowerCase();
+    const merchantId = String(run.merchant_id || '').toLowerCase();
+    const companyName = String(run.company_name || '').toLowerCase();
+    const merchantName = String(run.merchant_name || '').toLowerCase();
+    const status = String(run.status || '').toLowerCase();
+    const pStart = String(run.period_start || '').toLowerCase();
+    const pEnd = String(run.period_end || '').toLowerCase();
+
+    return (
+      id.includes(term) ||
+      companyId.includes(term) ||
+      merchantId.includes(term) ||
+      companyName.includes(term) ||
+      merchantName.includes(term) ||
+      status.includes(term) ||
+      pStart.includes(term) ||
+      pEnd.includes(term)
+    );
+  });
+};
+
+/**
+ * Computes summary KPI metrics across active payroll runs:
+ * - Active Runs: Count of cycles in non-terminal execution states (DRAFT, CALCULATED, APPROVED)
+ * - Draft Runs: Count of cycles in DRAFT status
+ * - Approved Runs: Count of cycles in APPROVED status
+ * - Total Paid Volume: Sum of total_net / total_gross for PAID runs
+ */
+export const calculatePayrollRunsMetrics = (runs: PayrollRun[]): PayrollRunsMetrics => {
+  let draftCount = 0;
+  let calculatedCount = 0;
+  let approvedCount = 0;
+  let paidCount = 0;
+  let totalPaidVolume = 0;
+
+  for (const run of runs) {
+    if (run.deleted_at) continue;
+
+    const status = (run.status || '').toUpperCase().trim();
+
+    if (status === 'DRAFT') {
+      draftCount++;
+    } else if (status === 'CALCULATED') {
+      calculatedCount++;
+    } else if (status === 'APPROVED') {
+      approvedCount++;
+    } else if (status === 'PAID') {
+      paidCount++;
+      const paidAmt = parseMonetaryValue(run.total_net ?? run.total_gross ?? 0);
+      totalPaidVolume += paidAmt;
+    }
+  }
+
+  const activeRunsCount = draftCount + calculatedCount + approvedCount;
+
+  return {
+    totalRuns: runs.length,
+    activeRunsCount,
+    draftRunsCount: draftCount,
+    calculatedRunsCount: calculatedCount,
+    approvedRunsCount: approvedCount,
+    paidRunsCount: paidCount,
+    totalPaidVolume,
+  };
+};
+
+/**
+ * Filters PayrollRun records by search query, status, and period date boundaries.
+ */
+export const filterPayrollRunsWithDateRange = (
+  runs: PayrollRun[],
+  searchQuery = '',
+  statusFilter: 'ALL' | PayrollRunStatus | string = 'ALL',
+  startDate?: string,
+  endDate?: string,
+): PayrollRun[] => {
+  let result = filterPayrollRuns(runs, searchQuery, statusFilter);
+
+  if (startDate) {
+    result = result.filter((r) => !r.period_start || r.period_start >= startDate);
+  }
+
+  if (endDate) {
+    result = result.filter((r) => !r.period_end || r.period_end <= endDate);
+  }
+
+  return result;
+};
+
+/**
+ * Generates NACHA / ACH banking transmission content for direct deposit disbursement.
+ */
+export const generateBankAchContent = (runs: PayrollRun[]): string => {
+  const dateFormatted = new Date().toISOString().slice(2, 10).replace(/-/g, '');
+  const timeFormatted = new Date().toTimeString().slice(0, 5).replace(/:/g, '');
+
+  // File Header Record (Type 1)
+  const header = `101 123456789 987654321${dateFormatted}${timeFormatted}A094101BANK ACH CLEARINGHOUSE   PAYROLL DISBURSEMENT  `;
+
+  // Batch Header Record (Type 5)
+  const batchHeader = `5200PAYROLL EXECUTION       1234567890PPDDIRECT DEP${dateFormatted}${dateFormatted}   112345670000001`;
+
+  let totalCreditCents = 0;
+  let entryCount = 0;
+
+  // Entry Detail Records (Type 6)
+  const entries = runs.map((run, idx) => {
+    entryCount++;
+    const netPay = parseMonetaryValue(run.total_net ?? run.total_gross ?? 0);
+    const cents = Math.round(netPay * 100);
+    totalCreditCents += cents;
+
+    const traceNum = String(idx + 1).padStart(7, '0');
+    const compId = String(run.company_id || 'COMP').padEnd(10, ' ').slice(0, 10);
+    const merchId = String(run.merchant_id || 'MERCH').padEnd(10, ' ').slice(0, 10);
+    const runIdStr = String(run.id).padStart(6, '0');
+    const centsStr = String(cents).padStart(10, '0');
+
+    return `622123456789${runIdStr.padEnd(17, ' ')}${centsStr}${compId}${merchId}S01234567${traceNum}`;
+  });
+
+  // Batch Control Record (Type 8)
+  const entryCountStr = String(entryCount).padStart(6, '0');
+  const totalCreditStr = String(totalCreditCents).padStart(12, '0');
+  const batchControl = `8200${entryCountStr}000000000000000000000000${totalCreditStr}1234567890                         12345670000001`;
+
+  // File Control Record (Type 9)
+  const fileControl = `9000001000001${entryCountStr}000000000000000000000000${totalCreditStr}                                       `;
+
+  return [header, batchHeader, ...entries, batchControl, fileControl].join('\n');
+};
+
+/**
+ * Triggers a browser download of the bank ACH NACHA file.
+ */
+export const downloadBankAchFile = (
+  runs: PayrollRun[],
+  filename = `payroll_ach_${new Date().toISOString().slice(0, 10)}.ach`,
+): string => {
+  const achContent = generateBankAchContent(runs);
+  if (typeof document !== 'undefined') {
+    const encodedUri = 'data:text/plain;charset=utf-8,\uFEFF' + encodeURIComponent(achContent);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', filename);
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+  return achContent;
+};
+
+/**
+ * Batch approves payroll runs:
+ * Sets status = 'APPROVED' and records timestamp approved_at = NOW()
+ * Acceptance Criteria: Executing [ APPROVE SELECTED RUNS ] updates status to APPROVED and records timestamp.
+ */
+export const batchApprovePayrollRuns = (
+  runs: PayrollRun[],
+  selectedIds?: (string | number)[],
+): { updatedRuns: PayrollRun[]; approvedRuns: PayrollRun[] } => {
+  const hasSelection = selectedIds !== undefined && selectedIds.length > 0;
+  const idSet = hasSelection ? new Set(selectedIds.map(String)) : null;
+  const now = new Date().toISOString();
+
+  const approvedRuns: PayrollRun[] = [];
+
+  const updatedRuns = runs.map((run) => {
+    const isTarget = idSet
+      ? idSet.has(String(run.id))
+      : String(run.status).toUpperCase() === 'CALCULATED';
+
+    if (isTarget) {
+      const approved: PayrollRun = {
+        ...run,
+        status: 'APPROVED',
+        approved_at: now,
+      };
+      approvedRuns.push(approved);
+      return approved;
+    }
+    return run;
+  });
+
+  return { updatedRuns, approvedRuns };
+};
+
+/**
+ * Batch calculates payroll runs:
+ * Transitions DRAFT runs to CALCULATED status
+ */
+export const batchCalculatePayrollRuns = (
+  runs: PayrollRun[],
+  selectedIds?: (string | number)[],
+): { updatedRuns: PayrollRun[]; calculatedRuns: PayrollRun[] } => {
+  const hasSelection = selectedIds !== undefined && selectedIds.length > 0;
+  const idSet = hasSelection ? new Set(selectedIds.map(String)) : null;
+
+  const calculatedRuns: PayrollRun[] = [];
+
+  const updatedRuns = runs.map((run) => {
+    const isTarget = idSet
+      ? idSet.has(String(run.id))
+      : String(run.status).toUpperCase() === 'DRAFT';
+
+    if (isTarget && (String(run.status).toUpperCase() === 'DRAFT' || hasSelection)) {
+      const calcRun: PayrollRun = {
+        ...run,
+        status: 'CALCULATED',
+      };
+      calculatedRuns.push(calcRun);
+      return calcRun;
+    }
+    return run;
+  });
+
+  return { updatedRuns, calculatedRuns };
+};
+
+/**
+ * Batch disburses payments for payroll runs:
+ * Transitions APPROVED runs to PAID status
+ */
+export const batchDisbursePayrollRuns = (
+  runs: PayrollRun[],
+  selectedIds?: (string | number)[],
+): { updatedRuns: PayrollRun[]; disbursedRuns: PayrollRun[] } => {
+  const hasSelection = selectedIds !== undefined && selectedIds.length > 0;
+  const idSet = hasSelection ? new Set(selectedIds.map(String)) : null;
+
+  const disbursedRuns: PayrollRun[] = [];
+
+  const updatedRuns = runs.map((run) => {
+    const isTarget = idSet
+      ? idSet.has(String(run.id))
+      : String(run.status).toUpperCase() === 'APPROVED';
+
+    if (isTarget && (String(run.status).toUpperCase() === 'APPROVED' || hasSelection)) {
+      const disbursed: PayrollRun = {
+        ...run,
+        status: 'PAID',
+      };
+      disbursedRuns.push(disbursed);
+      return disbursed;
+    }
+    return run;
+  });
+
+  return { updatedRuns, disbursedRuns };
+};
 
 
 
