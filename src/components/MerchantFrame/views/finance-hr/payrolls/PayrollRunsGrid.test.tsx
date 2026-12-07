@@ -170,8 +170,7 @@ describe('PayrollRunsGrid', () => {
 
   // ── Business Logic: Approval action sets approved_at = NOW() ──────────────
   describe('Business Logic: Approval action sets approved_at = NOW()', () => {
-    it('clicking Approve on a CALCULATED cycle updates status to APPROVED and sets approved_at = NOW()', async () => {
-      vi.spyOn(window, 'confirm').mockReturnValue(true);
+    it('clicking Approve on a CALCULATED cycle opens backoffice confirmation modal, updates status to APPROVED, and sets approved_at = NOW()', async () => {
       const handleApprove = vi.fn();
       const handleRunsChange = vi.fn();
 
@@ -190,8 +189,13 @@ describe('PayrollRunsGrid', () => {
 
       fireEvent.click(approveBtn);
 
-      expect(window.confirm).toHaveBeenCalledTimes(1);
-      expect(handleApprove).toHaveBeenCalledTimes(1);
+      // Opens custom backoffice AppModal confirmation instead of native window.confirm
+      expect(screen.getByTestId('confirm-approve-run-modal')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('confirm-approve-run-btn'));
+
+      await waitFor(() => {
+        expect(handleApprove).toHaveBeenCalledTimes(1);
+      });
 
       // Verify the updated run passed to onApproveRun has approved_at set to current ISO timestamp
       const approvedRun: PayrollRun = handleApprove.mock.calls[0][0];
@@ -345,8 +349,25 @@ describe('PayrollRunsGrid', () => {
 
   // ── Side-Out Detail Inspector ─────────────────────────────────────────────
   describe('Side-Out Detail Inspector', () => {
-    it('opens detail inspector when clicking row or inspect button and allows approval', async () => {
-      vi.spyOn(window, 'confirm').mockReturnValue(true);
+    it('clicking a row selects it without opening the inspector drawer', () => {
+      const handleSelect = vi.fn();
+      render(
+        <PayrollRunsGrid
+          runs={SAMPLE_PAYROLL_RUNS}
+          selectedRowIds={[1]}
+          onSelectRun={handleSelect}
+        />,
+      );
+
+      const row1 = screen.getByTestId('payroll-run-row-1');
+      expect(row1).toHaveAttribute('data-selected', 'true');
+
+      fireEvent.click(row1);
+      expect(handleSelect).toHaveBeenCalledWith(SAMPLE_PAYROLL_RUNS[0]);
+      expect(screen.queryByTestId('payroll-run-inspector')).not.toBeInTheDocument();
+    });
+
+    it('opens detail inspector when clicking eye button and allows approval via backoffice modal', async () => {
       const handleApprove = vi.fn();
 
       render(
@@ -372,8 +393,12 @@ describe('PayrollRunsGrid', () => {
       expect(inspectorApproveBtn).toBeInTheDocument();
 
       fireEvent.click(inspectorApproveBtn);
+      expect(screen.getByTestId('confirm-approve-run-modal')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('confirm-approve-run-btn'));
 
-      expect(handleApprove).toHaveBeenCalledTimes(1);
+      await waitFor(() => {
+        expect(handleApprove).toHaveBeenCalledTimes(1);
+      });
 
       // Close inspector
       const closeBtn = screen.getByTestId('close-run-inspector-btn');

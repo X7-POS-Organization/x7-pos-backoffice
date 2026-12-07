@@ -258,5 +258,48 @@ describe('PayrollRunsQuickLaunch', () => {
 
     expect(scopeBadge).toHaveTextContent('2 Selected');
   });
+
+  // ── Workflow Guard: Paid / Terminal Cycles Are Immutable ──────────────────
+  it('never regresses or mutates PAID cycles even when explicitly selected', async () => {
+    const handleProcess = vi.fn();
+    const handleApprove = vi.fn();
+    const handleDisburse = vi.fn();
+    const handleRunsChange = vi.fn();
+
+    const paidRun: PayrollRun = {
+      id: 99,
+      company_id: 'COMP-10',
+      merchant_id: 'M-501',
+      period_start: '2026-09-01',
+      period_end: '2026-09-15',
+      status: 'PAID',
+      approved_at: '2026-09-16T10:00:00Z',
+      total_net: 9000,
+    };
+
+    render(
+      <PayrollRunsQuickLaunch
+        runs={[paidRun]}
+        selectedRowIds={[99]}
+        onProcessCalculations={handleProcess}
+        onApproveSelectedRuns={handleApprove}
+        onDisbursePayments={handleDisburse}
+        onRunsChange={handleRunsChange}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('quick-action-process-calculations'));
+    fireEvent.click(screen.getByTestId('quick-action-approve-runs'));
+    fireEvent.click(screen.getByTestId('quick-action-disburse-payments'));
+
+    await waitFor(() => {
+      expect(screen.getByText(/No approved cycles ready for disbursement/i)).toBeInTheDocument();
+    });
+
+    expect(handleProcess).not.toHaveBeenCalled();
+    expect(handleApprove).not.toHaveBeenCalled();
+    expect(handleDisburse).not.toHaveBeenCalled();
+    expect(handleRunsChange).not.toHaveBeenCalled();
+  });
 });
 

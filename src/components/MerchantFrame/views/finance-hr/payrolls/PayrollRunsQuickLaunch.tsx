@@ -34,7 +34,6 @@ export const PayrollRunsQuickLaunch: React.FC<PayrollRunsQuickLaunchProps> = ({
       : selectedRowIds;
 
   const hasSelection = effectiveSelectedIds.length > 0;
-  const targetCount = hasSelection ? effectiveSelectedIds.length : activeRuns.length;
 
   // ── [ PROCESS CALCULATIONS ] Action (Icon: memory) ─────────────────────────
   const handleProcessCalculations = async () => {
@@ -45,10 +44,12 @@ export const PayrollRunsQuickLaunch: React.FC<PayrollRunsQuickLaunchProps> = ({
         hasSelection ? effectiveSelectedIds : undefined,
       );
 
-      if (onProcessCalculations) {
-        await onProcessCalculations(calculatedRuns);
+      if (calculatedRuns.length > 0) {
+        if (onProcessCalculations) {
+          await onProcessCalculations(calculatedRuns);
+        }
+        onRunsChange?.(updatedRuns);
       }
-      onRunsChange?.(updatedRuns);
 
       const count = calculatedRuns.length;
       setFeedbackMessage(
@@ -76,10 +77,12 @@ export const PayrollRunsQuickLaunch: React.FC<PayrollRunsQuickLaunchProps> = ({
         hasSelection ? effectiveSelectedIds : undefined,
       );
 
-      if (onApproveSelectedRuns) {
-        await onApproveSelectedRuns(approvedRuns);
+      if (approvedRuns.length > 0) {
+        if (onApproveSelectedRuns) {
+          await onApproveSelectedRuns(approvedRuns);
+        }
+        onRunsChange?.(updatedRuns);
       }
-      onRunsChange?.(updatedRuns);
 
       const count = approvedRuns.length;
       setFeedbackMessage(
@@ -106,10 +109,12 @@ export const PayrollRunsQuickLaunch: React.FC<PayrollRunsQuickLaunchProps> = ({
         hasSelection ? effectiveSelectedIds : undefined,
       );
 
-      if (onDisbursePayments) {
-        await onDisbursePayments(disbursedRuns);
+      if (disbursedRuns.length > 0) {
+        if (onDisbursePayments) {
+          await onDisbursePayments(disbursedRuns);
+        }
+        onRunsChange?.(updatedRuns);
       }
-      onRunsChange?.(updatedRuns);
 
       const count = disbursedRuns.length;
       setFeedbackMessage(

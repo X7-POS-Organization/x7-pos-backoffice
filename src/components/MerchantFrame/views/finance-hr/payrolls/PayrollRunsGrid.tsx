@@ -5,16 +5,17 @@ import type {
   PayrollRunsGridProps,
 } from './types';
 import {
-  filterPayrollRuns,
   filterPayrollRunsWithDateRange,
   formatPayrollDate,
   formatPayrollTimestamp,
-  getNextPayrollRunStatus,
   getPayrollRunStatusBadgeTreatment,
   isValidPayrollRunStatusTransition,
+  normalizePayrollRunRecord,
+  persistPayrollRunStatus,
   shouldDisplayApprovedAt,
 } from './payroll-entries-helpers';
 import { apiRequest, unwrapList, type MaybeEnvelopedList } from '@/shared/api/http';
+import { AppModal } from '@/shared/components/AppModal';
 
 export type * from './types';
 
@@ -28,13 +29,13 @@ export const PayrollRunsGrid: React.FC<PayrollRunsGridProps> = ({
   searchQuery: propSearchQuery = '',
   selectedStatus: propSelectedStatus = 'ALL',
   hideToolbar = false,
+  selectedRowIds = [],
   onSelectRun,
   onApproveRun,
   onStatusTransition,
   onRunsChange,
   onRefresh,
   isLoading: propIsLoading,
-  currency = 'USD',
   className = '',
 }) => {
   const initialData = propRuns ?? dataset;
@@ -49,6 +50,9 @@ export const PayrollRunsGrid: React.FC<PayrollRunsGridProps> = ({
   // Inspector State
   const [inspectorRun, setInspectorRun] = useState<PayrollRun | null>(null);
   const [isInspectorOpen, setIsInspectorOpen] = useState(false);
+
+  // Backoffice Approval Confirmation Modal State
+  const [pendingApprovalRun, setPendingApprovalRun] = useState<PayrollRun | null>(null);
 
   // Active transition in flight
   const [processingId, setProcessingId] = useState<string | number | null>(null);
@@ -76,7 +80,7 @@ export const PayrollRunsGrid: React.FC<PayrollRunsGridProps> = ({
         { method: 'GET' },
         'Failed to retrieve payroll runs data.',
       );
-      const list = unwrapList(response);
+      const list = unwrapList(response).map(normalizePayrollRunRecord);
       setInternalRuns(list);
       onRunsChange?.(list);
     } catch (err) {
@@ -129,85 +133,87 @@ export const PayrollRunsGrid: React.FC<PayrollRunsGridProps> = ({
     );
   }, [companyId, merchantId, internalRuns, effectiveSearchQuery, effectiveStatusFilter, startDate, endDate]);
 
-  // Row Inspection Click
+  // Row Selection Click (toggles selection without opening inspector drawer)
   const handleRowClick = (run: PayrollRun) => {
-    setInspectorRun(run);
-    setIsInspectorOpen(true);
     onSelectRun?.(run);
   };
+
+  // Explicit Eye-Button Inspection Click (opens side-out detail inspector)
+  const handleInspectRun = (run: PayrollRun, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setInspectorRun(run);
+    setIsInspectorOpen(true);
+  };
+
+  // Close inspector drawer or confirmation modal on Escape key press
+  useEffect(() => {
+    if (!isInspectorOpen && !pendingApprovalRun) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (pendingApprovalRun) {
+          setPendingApprovalRun(null);
+        } else {
+          handleCloseInspector();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isInspectorOpen, pendingApprovalRun]);
 
   const handleCloseInspector = () => {
     setIsInspectorOpen(false);
     setInspectorRun(null);
   };
 
-  // ── Approval Action Handler (sets approved_at = NOW()) ────────────────────
-  const handleApprove = async (run: PayrollRun, e?: React.MouseEvent) => {
+  // ── Opens Backoffice Confirmation Modal before Approving ──────────────────
+  const handleApprove = (run: PayrollRun, e?: React.MouseEvent) => {
     e?.stopPropagation();
+    setPendingApprovalRun(run);
+  };
 
-    const confirmed = window.confirm(
-      `Confirm approval for Payroll Cycle #${run.id} (${run.period_start} to ${run.period_end})? This action will set the official approval timestamp and authorize disbursement.`,
-    );
-    if (!confirmed) return;
-
+  // ── Executes Approval (sets approved_at = NOW()) after Confirmation ───────
+  const executeApproveRun = async (run: PayrollRun) => {
+    setPendingApprovalRun(null);
     setProcessingId(run.id);
+    setError(null);
     const nowTimestamp = new Date().toISOString();
 
-    const updatedRun: PayrollRun = {
+    const optimisticRun: PayrollRun = {
       ...run,
       status: 'APPROVED',
       approved_at: nowTimestamp,
     };
 
     try {
+      let persistedRun: PayrollRun = optimisticRun;
+
       if (onApproveRun) {
-        await onApproveRun(updatedRun);
+        await onApproveRun(optimisticRun);
       } else {
-        // Attempt REST API call
-        await apiRequest(
-          `/payroll-runs/${run.id}/approve`,
-          {
-            method: 'POST',
-            body: JSON.stringify({ approved_at: nowTimestamp, status: 'APPROVED' }),
-          },
-          'Failed to record payroll run approval.',
-        ).catch(async () => {
-          // Fallback to standard PATCH
-          await apiRequest(
-            `/payroll-runs/${run.id}`,
-            {
-              method: 'PATCH',
-              body: JSON.stringify({ approved_at: nowTimestamp, status: 'APPROVED' }),
-            },
-            'Failed to update payroll run status.',
-          );
-        });
+        persistedRun = await persistPayrollRunStatus(run, 'APPROVED', nowTimestamp);
       }
 
       if (onStatusTransition) {
-        await onStatusTransition(updatedRun, 'APPROVED');
+        await onStatusTransition(persistedRun, 'APPROVED');
       }
 
       const updatedList = internalRuns.map((r) =>
-        r.id === run.id ? updatedRun : r,
+        r.id === run.id ? persistedRun : r,
       );
       setInternalRuns(updatedList);
       onRunsChange?.(updatedList);
 
       if (inspectorRun?.id === run.id) {
-        setInspectorRun(updatedRun);
+        setInspectorRun(persistedRun);
       }
     } catch (err) {
       console.error('Failed to approve payroll run:', err);
-      // Still apply local state update if optimistic or callback succeeded
-      const updatedList = internalRuns.map((r) =>
-        r.id === run.id ? updatedRun : r,
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to save payroll run approval to server. Please try again.',
       );
-      setInternalRuns(updatedList);
-      onRunsChange?.(updatedList);
-      if (inspectorRun?.id === run.id) {
-        setInspectorRun(updatedRun);
-      }
     } finally {
       setProcessingId(null);
     }
@@ -222,54 +228,47 @@ export const PayrollRunsGrid: React.FC<PayrollRunsGridProps> = ({
     e?.stopPropagation();
 
     if (!isValidPayrollRunStatusTransition(String(run.status), targetStatus)) {
-      alert(`Invalid status transition from ${run.status} to ${targetStatus}.`);
+      setError(`Invalid status transition from ${run.status} to ${targetStatus}.`);
       return;
     }
 
     if (targetStatus === 'APPROVED') {
-      await handleApprove(run, e);
+      handleApprove(run, e);
       return;
     }
 
     setProcessingId(run.id);
-    const updatedRun: PayrollRun = {
+    setError(null);
+    const optimisticRun: PayrollRun = {
       ...run,
       status: targetStatus,
     };
 
     try {
+      let persistedRun: PayrollRun = optimisticRun;
+
       if (onStatusTransition) {
-        await onStatusTransition(updatedRun, targetStatus);
+        await onStatusTransition(optimisticRun, targetStatus);
       } else {
-        await apiRequest(
-          `/payroll-runs/${run.id}`,
-          {
-            method: 'PATCH',
-            body: JSON.stringify({ status: targetStatus }),
-          },
-          `Failed to transition payroll run to ${targetStatus}.`,
-        );
+        persistedRun = await persistPayrollRunStatus(run, targetStatus);
       }
 
       const updatedList = internalRuns.map((r) =>
-        r.id === run.id ? updatedRun : r,
+        r.id === run.id ? persistedRun : r,
       );
       setInternalRuns(updatedList);
       onRunsChange?.(updatedList);
 
       if (inspectorRun?.id === run.id) {
-        setInspectorRun(updatedRun);
+        setInspectorRun(persistedRun);
       }
     } catch (err) {
       console.error(`Failed to transition run to ${targetStatus}:`, err);
-      const updatedList = internalRuns.map((r) =>
-        r.id === run.id ? updatedRun : r,
+      setError(
+        err instanceof Error
+          ? err.message
+          : `Failed to save status change (${targetStatus}) to server. Please try again.`,
       );
-      setInternalRuns(updatedList);
-      onRunsChange?.(updatedList);
-      if (inspectorRun?.id === run.id) {
-        setInspectorRun(updatedRun);
-      }
     } finally {
       setProcessingId(null);
     }
@@ -465,23 +464,33 @@ export const PayrollRunsGrid: React.FC<PayrollRunsGridProps> = ({
               visibleRuns.map((run) => {
                 const treatment = getPayrollRunStatusBadgeTreatment(String(run.status));
                 const isApprovedOrPaid = shouldDisplayApprovedAt(String(run.status), run.approved_at);
-                const nextStatus = getNextPayrollRunStatus(String(run.status));
                 const isProcessing = processingId === run.id;
+                const isSelected = selectedRowIds.some((id) => String(id) === String(run.id));
 
                 return (
                   <tr
                     key={run.id}
                     data-testid={`payroll-run-row-${run.id}`}
+                    data-selected={isSelected ? 'true' : 'false'}
                     onClick={() => handleRowClick(run)}
-                    className={`group transition-colors duration-150 cursor-pointer hover:bg-[#fcfaf7] ${
-                      inspectorRun?.id === run.id ? 'bg-[#f7f2eb]' : ''
+                    className={`group transition-colors duration-150 cursor-pointer ${
+                      isSelected
+                        ? 'bg-red-50/50 hover:bg-red-50/70'
+                        : inspectorRun?.id === run.id
+                        ? 'bg-[#f7f2eb]'
+                        : 'hover:bg-[#fcfaf7]'
                     }`}
                   >
-                    {/* Column 1: Cycle ID */}
+                    {/* Column 1: Cycle ID & Selection Indicator */}
                     <td className="px-4 py-3.5 font-mono font-bold text-zinc-900 whitespace-nowrap">
-                      <div className="flex items-center gap-1.5">
-                        <span className="material-symbols-outlined text-sm text-zinc-400">
-                          event_repeat
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`material-symbols-outlined text-base transition-colors ${
+                            isSelected ? 'text-[#ae001a]' : 'text-zinc-300 group-hover:text-zinc-500'
+                          }`}
+                          aria-hidden="true"
+                        >
+                          {isSelected ? 'check_box' : 'check_box_outline_blank'}
                         </span>
                         <span data-testid={`run-id-${run.id}`}>#{run.id}</span>
                       </div>
@@ -646,7 +655,7 @@ export const PayrollRunsGrid: React.FC<PayrollRunsGridProps> = ({
                         {/* View / Inspect Drawer Button */}
                         <button
                           type="button"
-                          onClick={() => handleRowClick(run)}
+                          onClick={(e) => handleInspectRun(run, e)}
                           data-testid={`inspect-run-btn-${run.id}`}
                           aria-label={`Inspect payroll run ${run.id}`}
                           className="p-1.5 rounded-lg text-zinc-500 hover:text-[#ae001a] hover:bg-zinc-100 transition-colors cursor-pointer"
@@ -668,12 +677,19 @@ export const PayrollRunsGrid: React.FC<PayrollRunsGridProps> = ({
 
       {/* ── Slide-Out Row Detail Inspector ─────────────────────────────────── */}
       {isInspectorOpen && inspectorRun && (
-        <aside
-          role="dialog"
-          aria-label="Payroll Cycle Inspector"
-          data-testid="payroll-run-inspector"
-          className="fixed inset-y-0 right-0 z-50 w-full max-w-md bg-white border-l border-[#e8e2d8] shadow-2xl flex flex-col justify-between overflow-y-auto animate-in slide-in-from-right duration-200"
-        >
+        <>
+          <div
+            aria-hidden="true"
+            onClick={handleCloseInspector}
+            data-testid="run-inspector-backdrop"
+            className="fixed inset-0 top-16 z-[65] bg-black/30 backdrop-blur-[1px]"
+          />
+          <aside
+            role="dialog"
+            aria-label="Payroll Cycle Inspector"
+            data-testid="payroll-run-inspector"
+            className="fixed top-16 bottom-0 right-0 z-[70] w-full max-w-md bg-white border-l border-[#e8e2d8] shadow-2xl flex flex-col justify-between overflow-y-auto animate-in slide-in-from-right duration-200"
+          >
           {/* Header */}
           <div className="p-5 border-b border-[#e8e2d8] flex items-center justify-between bg-[#fcfaf7]">
             <div className="flex items-center gap-2.5">
@@ -925,13 +941,101 @@ export const PayrollRunsGrid: React.FC<PayrollRunsGridProps> = ({
             )}
 
             {String(inspectorRun.status).toUpperCase() === 'PAID' && (
-              <div className="w-full py-2 bg-emerald-50 text-emerald-800 font-bold text-xs uppercase tracking-wider rounded-lg border border-emerald-200 text-center flex items-center justify-center gap-1.5">
+              <div className="flex-1 py-2.5 bg-emerald-50 text-emerald-800 font-bold text-xs uppercase tracking-wider rounded-lg border border-emerald-200 text-center flex items-center justify-center gap-1.5">
                 <span className="material-symbols-outlined text-base">check_circle</span>
                 <span>Disbursed & Closed</span>
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={handleCloseInspector}
+              data-testid="inspector-footer-close-btn"
+              className="px-4 py-2.5 bg-zinc-100 hover:bg-zinc-200 active:bg-zinc-300 text-[#1d1c17] font-bold text-xs uppercase tracking-wider rounded-lg border border-[#e8e2d8] transition-colors flex items-center justify-center gap-1 cursor-pointer shrink-0"
+            >
+              <span className="material-symbols-outlined text-sm" aria-hidden="true">
+                close
+              </span>
+              <span>Close</span>
+            </button>
           </div>
-        </aside>
+          </aside>
+        </>
+      )}
+      {/* ── Backoffice Confirmation Modal for Payroll Run Approval ─────────── */}
+      {pendingApprovalRun && (
+        <AppModal
+          title="Confirm Payroll Approval"
+          subtitle="FINANCE & HR • PAYROLL DISBURSEMENT"
+          size="md"
+          closeOnBackdrop={true}
+          onClose={() => setPendingApprovalRun(null)}
+        >
+          <div
+            className="p-6 space-y-5 font-['Poppins',sans-serif]"
+            data-testid="confirm-approve-run-modal"
+          >
+            <div className="flex items-start gap-3.5">
+              <div className="w-10 h-10 rounded-xl bg-purple-50 border border-purple-200 text-purple-700 flex items-center justify-center shrink-0">
+                <span className="material-symbols-outlined text-xl" aria-hidden="true">
+                  verified
+                </span>
+              </div>
+              <div className="space-y-1">
+                <p className="text-sm font-bold text-[#1d1c17]">
+                  Approve Payroll Cycle #{pendingApprovalRun.id}?
+                </p>
+                <p className="text-xs text-[#5f5e5e] leading-relaxed">
+                  This action will record the official approval timestamp (
+                  <span className="font-mono font-semibold text-[#1d1c17]">approved_at</span>) and
+                  authorize payroll disbursement for this cycle.
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-[#fcfaf7] border border-[#e8e2d8] rounded-xl p-3.5 grid grid-cols-2 gap-3 text-xs">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#8a8880] block">
+                  Pay Period
+                </span>
+                <span className="font-mono font-bold text-[#1d1c17]">
+                  {formatPayrollDate(pendingApprovalRun.period_start)} →{' '}
+                  {formatPayrollDate(pendingApprovalRun.period_end)}
+                </span>
+              </div>
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#8a8880] block">
+                  Branch / Company
+                </span>
+                <span className="font-semibold text-[#1d1c17] block truncate">
+                  {pendingApprovalRun.merchant_name || `Merchant #${pendingApprovalRun.merchant_id}`}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#e8e2d8]">
+              <button
+                type="button"
+                onClick={() => setPendingApprovalRun(null)}
+                data-testid="cancel-approve-run-btn"
+                className="px-4 py-2 rounded-lg border border-[#e8e2d8] text-xs font-bold uppercase tracking-wider text-[#5f5e5e] hover:bg-zinc-100 transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void executeApproveRun(pendingApprovalRun)}
+                data-testid="confirm-approve-run-btn"
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-[#ae001a] hover:bg-[#8e0015] active:bg-[#720011] text-white text-xs font-bold uppercase tracking-wider shadow-sm transition-colors cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-sm" aria-hidden="true">
+                  verified
+                </span>
+                <span>Approve & Authorize</span>
+              </button>
+            </div>
+          </div>
+        </AppModal>
       )}
     </div>
   );

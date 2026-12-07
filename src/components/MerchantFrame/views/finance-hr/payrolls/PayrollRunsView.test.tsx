@@ -6,7 +6,11 @@ import * as httpModule from '@/shared/api/http';
 
 vi.mock('@/shared/api/http', () => ({
   apiRequest: vi.fn(),
-  unwrapList: (res: any) => (Array.isArray(res) ? res : res?.data ?? []),
+  unwrapList: (res: unknown) => {
+    if (Array.isArray(res)) return res;
+    const obj = res as { data?: unknown[] } | null | undefined;
+    return obj?.data ?? [];
+  },
 }));
 
 const SAMPLE_PAYROLL_RUNS: PayrollRun[] = [
@@ -117,6 +121,43 @@ describe('PayrollRunsView', () => {
     fireEvent.click(entriesTab);
 
     expect(handleNavigate).toHaveBeenCalledWith('payroll-entries');
+  });
+
+  it('opens NewPayrollRunModal when clicking + EXECUTE NEW PAYROLL RUN', () => {
+    vi.mocked(httpModule.apiRequest).mockResolvedValue({ data: [] });
+    render(<PayrollRunsView initialRuns={SAMPLE_PAYROLL_RUNS} />);
+
+    fireEvent.click(screen.getByTestId('execute-new-payroll-run-btn'));
+    expect(screen.getByTestId('new-payroll-run-modal')).toBeInTheDocument();
+  });
+
+  it('aggregates Total Paid Volume from /payroll-entries for PAID cycles when runs omit totals', async () => {
+    const apiMock = vi.mocked(httpModule.apiRequest);
+    apiMock
+      .mockResolvedValueOnce({
+        data: [
+          {
+            id: 1,
+            company_id: 1,
+            merchant_id: 1,
+            period_start: '2026-11-01',
+            period_end: '2026-11-15',
+            status: 'paid',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        data: [
+          { id: 1, payroll_run_id: 1, gross_total: 5450, net_total: 2950 },
+          { id: 2, payroll_run_id: 1, gross_total: 11000, net_total: 10000 },
+        ],
+      });
+
+    render(<PayrollRunsView />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('metric-value-paid-volume')).toHaveTextContent('$12,950.00');
+    });
   });
 });
 
