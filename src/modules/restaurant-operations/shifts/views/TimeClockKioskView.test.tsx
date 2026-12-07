@@ -191,4 +191,50 @@ describe('TimeClockKioskView & Attendance Pipeline', () => {
       expect(screen.getByText(/Unscheduled Shift Clock-In/i)).toBeInTheDocument();
     });
   });
+
+  it('keeps collaborator session available after punch so they can immediately Clock Out without 5s auto-reset', async () => {
+    vi.spyOn(attendanceApi, 'evaluateScheduledShift').mockResolvedValue({
+      hasScheduledShift: true,
+      isEarlyClockIn: false,
+      isLateClockIn: false,
+      earlyMinutes: 0,
+      lateMinutes: 0,
+      requiresSupervisorOverride: false,
+    });
+
+    render(<TimeClockKioskView />);
+
+    // Authenticate Carlos Mendoza (PIN 1234)
+    fireEvent.click(screen.getAllByRole('button', { name: '1' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: '2' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: '3' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: '4' })[0]);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /CLOCK IN/i })).toBeInTheDocument();
+    });
+
+    // Perform CLOCK IN
+    fireEvent.click(screen.getByRole('button', { name: /CLOCK IN/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Punch Registered!/i)).toBeInTheDocument();
+      expect(screen.queryByText(/Auto-reset in 5s/i)).not.toBeInTheDocument();
+    });
+
+    // Continue session directly to actions and verify CLOCK OUT is immediately available
+    fireEvent.click(screen.getByTestId('kiosk-continue-session-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /CLOCK OUT/i })).toBeInTheDocument();
+    });
+
+    // Execute CLOCK OUT
+    fireEvent.click(screen.getByRole('button', { name: /CLOCK OUT/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/CLOCK OUT/i)).toBeInTheDocument();
+      expect(screen.getByText(/Punch Registered!/i)).toBeInTheDocument();
+    });
+  });
 });

@@ -119,8 +119,12 @@ import { FloorZonesView } from '@/modules/restaurant-operations/dining-system/vi
 import { DiningTablesView } from '@/modules/restaurant-operations/dining-system/views/DiningTablesView';
 import { TableAssignmentsView } from '@/modules/restaurant-operations/dining-system/views/TableAssignmentsView';
 import { CollaboratorsView } from '@/modules/finance-hr/hr/views/CollaboratorsView';
+import { PayrollRunsView } from '@/components/MerchantFrame/views/finance-hr/payrolls/PayrollRunsView';
 import { PayrollEntriesView } from '@/components/MerchantFrame/views/finance-hr/payrolls/PayrollEntriesView';
 import { PayrollAdjustmentsView } from '@/components/MerchantFrame/views/finance-hr/payrolls/PayrollAdjustmentsView';
+import { PayrollTaxDetailView } from '@/components/MerchantFrame/views/finance-hr/payrolls/PayrollTaxDetailView';
+import { PayrollTimeSyncView } from '@/components/MerchantFrame/views/finance-hr/payrolls/PayrollTimeSyncView';
+import { PayrollTipsView } from '@/components/MerchantFrame/views/finance-hr/payrolls/PayrollTipsView';
 import { MarketingCampaignsView } from '@/components/MerchantFrame/views/growth/marketing/MarketingCampaignsView';
 import { MarketingAutomationActionsView } from '@/components/MerchantFrame/views/growth/marketing/MarketingAutomationActionsView';
 import { MarketingAutomationsView } from '@/components/MerchantFrame/views/growth/marketing/MarketingAutomationsView';
@@ -591,11 +595,54 @@ view('tables', (ctx) => <DiningTablesView onNavigate={ctx.onNavigate} merchantId
 view('table-assignments', (ctx) => <TableAssignmentsView onNavigate={ctx.onNavigate} merchantId={merchantId()} />);
 view('collaborators', (ctx) => <CollaboratorsView onNavigate={ctx.onNavigate} merchantId={merchantId()} />);
 view('collaborators-contracts', (ctx) => <ContractsView onNavigate={ctx.onNavigate} merchantId={merchantId()} />);
+view([
+  'payroll-runs',
+  'payrolls-runs',
+  'payroll-calculation-runs',
+  'payrolls-calculation-runs',
+  '/finance-hr/payrolls/runs',
+  '/finance-hr/payrolls/calculation-runs',
+], (ctx) => (
+  <PayrollRunsView onNavigate={ctx.onNavigate} />
+));
 view(['payroll-entries', 'payrolls-entries', '/finance-hr/payrolls/entries'], (ctx) => (
   <PayrollEntriesView onNavigate={ctx.onNavigate} />
 ));
+view([
+  'payroll-time-sync',
+  'payrolls-time-sync',
+  'time-sync',
+  '/finance-hr/payrolls/time-sync',
+  '/dashboard/payroll-time-sync',
+  '/payrolls/time-sync',
+], (ctx) => (
+  <PayrollTimeSyncView onNavigate={ctx.onNavigate} />
+));
+view([
+  'payroll-tips',
+  'payrolls-tips',
+  'tips-integration',
+  '/finance-hr/payrolls/tips',
+  '/dashboard/payroll-tips',
+  '/payrolls/tips',
+  '/finance-hr/payrolls/tip-pool',
+], (ctx) => (
+  <PayrollTipsView onNavigate={ctx.onNavigate} />
+));
 view(['payroll-adjustments', 'payrolls-adjustments', '/finance-hr/payrolls/adjustments'], (ctx) => (
   <PayrollAdjustmentsView onNavigate={ctx.onNavigate} />
+));
+view([
+  'payroll-tax-detail',
+  'payrolls-tax-detail',
+  'payroll-tax',
+  'payroll-taxes',
+  'payrolls-tax',
+  'payroll-tax-detail-withholdings',
+  '/finance-hr/payrolls/tax-detail',
+  '/finance-hr/payrolls/tax',
+], (ctx) => (
+  <PayrollTaxDetailView onNavigate={ctx.onNavigate} />
 ));
 view('reservations', (ctx) => <ReservationsView onNavigate={ctx.onNavigate} merchantId={merchantId()} />);
 view('reservation-tables', (ctx) => <ReservationTablesView onNavigate={ctx.onNavigate} merchantId={merchantId()} />);

@@ -175,11 +175,12 @@ describe('PayrollAdjustmentsGrid', () => {
     expect(recalculatedEntry.net_total).toBe(2300);
   });
 
-  it('clicking a row opens the inspector drawer and clicking close button dismisses it', () => {
+  it('clicking a row selects it without opening the inspector, while the eye button opens and closes it', () => {
     const handleSelect = vi.fn();
     render(
       <PayrollAdjustmentsGrid
         adjustments={SAMPLE_ADJUSTMENTS}
+        selectedRowIds={['ADJ-101']}
         onSelectAdjustment={handleSelect}
       />,
     );
@@ -187,13 +188,17 @@ describe('PayrollAdjustmentsGrid', () => {
     // Drawer should not be present initially
     expect(screen.queryByTestId('adjustment-inspector-drawer')).toBeNull();
 
-    // Click row for ADJ-101
+    // Click row for ADJ-101: selects without opening inspector
     const row = screen.getByTestId('adjustment-row-ADJ-101');
+    expect(row).toHaveAttribute('data-selected', 'true');
     fireEvent.click(row);
 
     expect(handleSelect).toHaveBeenCalledWith(SAMPLE_ADJUSTMENTS[0]);
+    expect(screen.queryByTestId('adjustment-inspector-drawer')).toBeNull();
 
-    // Drawer should now be visible
+    // Click eye button to open inspector drawer
+    fireEvent.click(screen.getByTestId('action-inspect-ADJ-101'));
+
     const drawer = screen.getByTestId('adjustment-inspector-drawer');
     expect(drawer).toBeInTheDocument();
     expect(drawer).toHaveTextContent('#ADJ-101');

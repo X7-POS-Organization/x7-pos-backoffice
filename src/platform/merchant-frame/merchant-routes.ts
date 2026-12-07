@@ -148,8 +148,12 @@ const EXACT_ROUTES: Record<string, RouteNav> = Object.fromEntries([
   ...routes(OPS, 'kitchen-performance', '/kitchen-analytics', '/kitchen-performance', '/kds/analytics', '/app/kitchen-display-system/kitchen-performance', '/app/kitchen-display-system/kitchen-analytics'),
 
   // Finance & HR - Payrolls
+  ...routes('finance-hr', 'payroll-runs', '/finance-hr/payrolls/runs', '/dashboard/payroll-runs', '/payrolls/runs', '/finance-hr/payrolls/calculation-runs'),
   ...routes('finance-hr', 'payroll-entries', '/finance-hr/payrolls/entries', '/dashboard/payroll-entries', '/payrolls/entries'),
+  ...routes('finance-hr', 'payroll-time-sync', '/finance-hr/payrolls/time-sync', '/dashboard/payroll-time-sync', '/payrolls/time-sync', '/finance-hr/payrolls/time-entries'),
+  ...routes('finance-hr', 'payroll-tips', '/finance-hr/payrolls/tips', '/dashboard/payroll-tips', '/payrolls/tips', '/finance-hr/payrolls/tip-pool', '/finance-hr/payrolls/tips-integration'),
   ...routes('finance-hr', 'payroll-adjustments', '/finance-hr/payrolls/adjustments', '/dashboard/payroll-adjustments', '/payrolls/adjustments'),
+  ...routes('finance-hr', 'payroll-tax-detail', '/finance-hr/payrolls/tax-detail', '/dashboard/payroll-tax-detail', '/payrolls/tax-detail', '/finance-hr/payrolls/tax'),
 ]);
 
 /** Secciones cuyas sub-URLs abren MerchantFrame aunque no estén en la tabla. */

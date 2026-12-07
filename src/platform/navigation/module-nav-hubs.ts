@@ -204,10 +204,12 @@ export const MODULE_NAV_HUBS: ModuleNavHub[] = [
     icon: 'account_balance_wallet',
     description: 'Payroll runs, per-employee entries, tax detail and adjustments.',
     items: [
-      { featureId: 'payroll-adjustments', label: 'Payroll Adjustments & Bonuses', icon: 'tune', live: true, description: 'Apply discretionary bonuses, staff advances, performance commissions, and manual deductions.' },
+      { featureId: 'payroll-runs', label: 'Payroll Calculation Runs', icon: 'play_circle', live: true, description: 'Open, compute, verify, and finalize periodic payroll runs for restaurant staff across all branches.' },
       { featureId: 'payroll-entries', label: 'Employee Payroll Entries', icon: 'list_alt', live: true, description: 'Inspect per-collaborator gross pay, overtime additions, tips earned, deductions, and final net pay.' },
-      { featureId: 'payroll-runs', label: 'Payroll Calculation Runs', icon: 'play_circle', live: false, description: 'Open, compute, verify, and finalize periodic payroll runs for restaurant staff across all branches.' },
-      { featureId: 'payroll-tax-detail', label: 'Payroll Tax Detail & Withholdings', icon: 'percent', live: false, description: 'Audit statutory income tax withholdings, social security contributions, and employer tax liabilities.' },
+      { featureId: 'payroll-time-sync', label: 'Time Entries Synchronization', icon: 'schedule', live: true, description: 'Synchronize HR clock-in/out logs, audit attendance hours, and convert time tracking to payroll pay components.' },
+      { featureId: 'payroll-tips', label: 'POS Tips & Pool Integration', icon: 'card_giftcard', live: true, description: 'Audit pooled tips and direct tip settlements per payroll cycle, map to employee gross totals, and reconcile with cash drawers.' },
+      { featureId: 'payroll-adjustments', label: 'Payroll Adjustments & Bonuses', icon: 'tune', live: true, description: 'Apply discretionary bonuses, staff advances, performance commissions, and manual deductions.' },
+      { featureId: 'payroll-tax-detail', label: 'Payroll Tax Detail & Withholdings', icon: 'percent', live: true, description: 'Audit statutory income tax withholdings, social security contributions, and employer tax liabilities.' },
     ],
   },
   {
@@ -517,12 +519,25 @@ export function subscribeAuthorizedFeatures(listener: () => void): () => void {
 }
 
 /**
+ * Secondary integration views that inherit authorization from their parent module features
+ * when the backend catalog has not seeded separate feature rows for them yet.
+ */
+const DERIVED_FEATURE_AUTHORIZATION: Record<string, string[]> = {
+  'payroll-time-sync': ['payroll-entries', 'payroll-runs'],
+  'payroll-tips': ['payroll-entries', 'payroll-runs'],
+};
+
+/**
  * Checks whether a given feature code is authorized in the current navigation tree.
  * Non-navigation action IDs (not present in any static or dynamic hub) are allowed by default.
  */
 export function isFeatureAuthorized(featureId?: string | null): boolean {
   if (!featureId || !authorizedFeatureCodes) return true;
   if (authorizedFeatureCodes.has(featureId)) return true;
+  const derivedParents = DERIVED_FEATURE_AUTHORIZATION[featureId];
+  if (derivedParents?.some((parentId) => authorizedFeatureCodes?.has(parentId))) {
+    return true;
+  }
   const isKnownNavFeature =
     HUB_BY_FEATURE.has(featureId) || DYNAMIC_HUB_BY_FEATURE.has(featureId);
   if (!isKnownNavFeature) return true;

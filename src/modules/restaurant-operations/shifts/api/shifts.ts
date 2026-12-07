@@ -1,4 +1,13 @@
-import { apiRequest, unwrapList, type MaybeEnvelopedList } from '@/shared/api/http';
+import {
+  apiRequest,
+  getActiveSuperAdminMerchantId,
+  unwrapItem,
+  unwrapList,
+  type MaybeEnvelopedItem,
+  type MaybeEnvelopedList,
+} from '@/shared/api/http';
+import { getStoredUser } from '@/platform/auth/lib/auth-storage';
+import { ApiError } from '@/shared/lib/api-error';
 import type {
   ShiftAssignment,
   CreateShiftAssignmentDto,
@@ -90,13 +99,147 @@ export function calculateProjectedWeeklyHours(
   return existingSum + candidateHours;
 }
 
+type BackendShiftRole =
+  | 'waiter'
+  | 'cook'
+  | 'bartender'
+  | 'host'
+  | 'cashier'
+  | 'manager'
+  | 'busser'
+  | 'delivery';
+
+function toBackendShiftRole(role?: string): BackendShiftRole {
+  const lower = String(role ?? '').toLowerCase().trim();
+  if (lower.includes('cook') || lower.includes('kitchen') || lower.includes('chef')) return 'cook';
+  if (lower.includes('bartend') || lower.includes('bar')) return 'bartender';
+  if (lower.includes('host')) return 'host';
+  if (lower.includes('cash')) return 'cashier';
+  if (lower.includes('manager') || lower.includes('supervis') || lower.includes('admin')) {
+    return 'manager';
+  }
+  if (lower.includes('buss')) return 'busser';
+  if (lower.includes('deliver') || lower.includes('driver')) return 'delivery';
+  return 'waiter';
+}
+
+function formatIsoTo12Hour(iso?: string | null): string {
+  if (!iso) return '09:00 AM';
+  // Already formatted like "08:00 AM"
+  if (/^\d{1,2}:\d{2}\s*(AM|PM)$/i.test(iso.trim())) return iso.trim();
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '09:00 AM';
+  const hours24 = d.getHours();
+  const mins = d.getMinutes();
+  const period = hours24 >= 12 ? 'PM' : 'AM';
+  const h12 = hours24 % 12 || 12;
+  return `${String(h12).padStart(2, '0')}:${String(mins).padStart(2, '0')} ${period}`;
+}
+
+function toLocalDateYmd(iso?: string | null): string {
+  if (!iso) return new Date().toISOString().split('T')[0];
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso.trim())) return iso.trim();
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return new Date().toISOString().split('T')[0];
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function combineDateAndTimeToIso(dateYmd: string, timeStr: string, addDayIfBeforeStart?: Date): string {
+  const minutes = parseTimeToMinutes(timeStr);
+  const hours = Math.floor(minutes / 60);
+  const mins = minutes % 60;
+  const base = new Date(`${dateYmd}T00:00:00`);
+  if (Number.isNaN(base.getTime())) {
+    return new Date().toISOString();
+  }
+  base.setHours(hours, mins, 0, 0);
+  if (addDayIfBeforeStart && base.getTime() <= addDayIfBeforeStart.getTime()) {
+    base.setDate(base.getDate() + 1);
+  }
+  return base.toISOString();
+}
+
+function normalizeCollaboratorRecord(raw: Collaborator | Record<string, unknown>): Collaborator {
+  const item = raw as Record<string, unknown>;
+  const name =
+    (item.name as string | undefined) ||
+    `${(item.first_name as string | undefined) ?? ''} ${(item.last_name as string | undefined) ?? ''}`.trim() ||
+    `Collaborator #${item.id ?? ''}`;
+  const rawRole = String(item.role ?? 'Staff');
+  const displayRole = rawRole.charAt(0).toUpperCase() + rawRole.slice(1);
+  return {
+    id: String(item.id ?? ''),
+    name,
+    role: displayRole,
+    department: (item.department as string | undefined) || 'Operations',
+    avatarUrl: (item.avatarUrl ?? item.avatar_url) as string | undefined,
+    email: item.email as string | undefined,
+  };
+}
+
+function normalizeShiftRecord(raw: ShiftAssignment | Record<string, unknown>): ShiftAssignment {
+  const item = raw as Record<string, unknown>;
+  // Already in UI ShiftAssignment shape (e.g. unit test mocks)
+  if (typeof item.date === 'string' && typeof item.collaboratorName === 'string') {
+    return raw as ShiftAssignment;
+  }
+
+  const nestedCollab = item.collaborator as { id?: number | string; name?: string; role?: string } | undefined;
+  const startRaw = (item.startTime ?? item.start_time) as string | undefined;
+  const endRaw = (item.endTime ?? item.end_time) as string | undefined;
+  const date = toLocalDateYmd(startRaw);
+  const startTime = formatIsoTo12Hour(startRaw);
+  const endTime = endRaw ? formatIsoTo12Hour(endRaw) : '05:00 PM';
+
+  let hours = Number(item.hours ?? 0);
+  if (!hours && startRaw && endRaw) {
+    const diff = (new Date(endRaw).getTime() - new Date(startRaw).getTime()) / 3_600_000;
+    hours = diff > 0 ? Math.round(diff * 100) / 100 : 8;
+  } else if (!hours) {
+    hours = 8;
+  }
+
+  const rawStatus = String(item.status ?? 'active').toLowerCase();
+  const uiStatus: ShiftAssignment['status'] =
+    rawStatus === 'draft'
+      ? 'draft'
+      : rawStatus === 'absent'
+      ? 'absent'
+      : rawStatus === 'completed' || rawStatus === 'confirmed'
+      ? 'confirmed'
+      : 'published';
+
+  const rawRole = String(item.roleDuringShift ?? item.role ?? nestedCollab?.role ?? 'Staff');
+  const displayRole = rawRole.charAt(0).toUpperCase() + rawRole.slice(1);
+
+  return {
+    id: String(item.shiftId ?? item.id ?? ''),
+    collaboratorId: String(item.collaboratorId ?? nestedCollab?.id ?? ''),
+    collaboratorName: nestedCollab?.name || (item.collaboratorId ? `Collaborator #${item.collaboratorId}` : 'Unassigned'),
+    role: displayRole,
+    department: (item.department as string | undefined) || 'Operations',
+    date,
+    startTime,
+    endTime,
+    presetName: (item.presetName as string | undefined) || 'Scheduled Shift',
+    status: uiStatus,
+    hours,
+    breakDuration: Number(item.breakDuration ?? 30),
+    assignedRole: displayRole,
+    notes: item.notes as string | undefined,
+  };
+}
+
 export async function fetchCollaborators(): Promise<Collaborator[]> {
   const data = await apiRequest<MaybeEnvelopedList<Collaborator>>(
-    '/v1/collaborators',
+    '/collaborators?limit=100',
     { method: 'GET' },
     'Failed to fetch collaborators.',
   );
-  return unwrapList(data);
+  return unwrapList(data).map(normalizeCollaboratorRecord);
 }
 
 export async function fetchOpenShifts(
@@ -206,35 +349,147 @@ export async function fetchShiftAssignments(
   endDate?: string
 ): Promise<ShiftAssignment[]> {
   const query = new URLSearchParams();
+  query.set('limit', '100');
   if (startDate) query.set('startDate', startDate);
   if (endDate) query.set('endDate', endDate);
-  const data = await apiRequest<MaybeEnvelopedList<ShiftAssignment>>(
-    `/shifts?${query.toString()}`,
-    { method: 'GET' },
-    'Failed to fetch shift assignments.',
-  );
-  return unwrapList(data);
+
+  const [assignmentsRes, shiftsRes] = await Promise.allSettled([
+    apiRequest<MaybeEnvelopedList<ShiftAssignment>>(
+      '/shift-assignments?limit=100',
+      { method: 'GET' },
+      'Failed to fetch shift assignments.',
+    ),
+    apiRequest<MaybeEnvelopedList<ShiftAssignment>>(
+      `/shifts?${query.toString()}`,
+      { method: 'GET' },
+      'Failed to fetch shifts.',
+    ),
+  ]);
+
+  const assignmentList =
+    assignmentsRes.status === 'fulfilled'
+      ? unwrapList(assignmentsRes.value).map(normalizeShiftRecord)
+      : [];
+  const shiftList =
+    shiftsRes.status === 'fulfilled'
+      ? unwrapList(shiftsRes.value).map(normalizeShiftRecord)
+      : [];
+
+  // Merge: prefer ShiftAssignment records (which include collaborator), plus any unassigned Shifts
+  const coveredShiftIds = new Set(assignmentList.map((a) => String(a.id)));
+  const merged = [
+    ...assignmentList,
+    ...shiftList.filter((s) => !coveredShiftIds.has(String(s.id))),
+  ];
+
+  if (startDate || endDate) {
+    return merged.filter((s) => {
+      if (startDate && s.date < startDate) return false;
+      if (endDate && s.date > endDate) return false;
+      return true;
+    });
+  }
+  return merged;
 }
 
 export async function createShiftAssignment(
   dto: CreateShiftAssignmentDto
 ): Promise<ShiftAssignment> {
-  return apiRequest<ShiftAssignment>(
-    '/shifts',
-    { method: 'POST', body: JSON.stringify(dto) },
-    'Failed to create shift assignment.',
+  const storedUser = getStoredUser();
+  const superAdminMerchantId = getActiveSuperAdminMerchantId();
+  const resolvedMerchantId = Number(
+    superAdminMerchantId ||
+      (storedUser as { merchant?: { id?: number }; merchantId?: number } | null)?.merchant?.id ||
+      (storedUser as { merchantId?: number } | null)?.merchantId ||
+      1,
   );
+
+  const startIso = combineDateAndTimeToIso(dto.date, dto.startTime);
+  const endIso = combineDateAndTimeToIso(dto.date, dto.endTime, new Date(startIso));
+  const backendRole = toBackendShiftRole(dto.assignedRole || dto.role);
+
+  const shiftRes = await apiRequest<MaybeEnvelopedItem<Record<string, unknown>>>(
+    '/shifts',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        merchantId: Number.isInteger(resolvedMerchantId) && resolvedMerchantId > 0 ? resolvedMerchantId : 1,
+        startTime: startIso,
+        endTime: endIso,
+        role: backendRole,
+        status: 'active',
+      }),
+    },
+    'Failed to create shift.',
+  );
+
+  const createdShift = unwrapItem(shiftRes);
+  const shiftId = Number(createdShift?.id ?? 0);
+  const collabIdNum = Number(dto.collaboratorId);
+
+  if (shiftId > 0 && Number.isInteger(collabIdNum) && collabIdNum > 0) {
+    try {
+      await apiRequest(
+        '/shift-assignments',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            shiftId,
+            collaboratorId: collabIdNum,
+            roleDuringShift: backendRole,
+            startTime: startIso,
+            endTime: endIso,
+            status: 'active',
+          }),
+        },
+        'Failed to assign collaborator to shift.',
+      );
+    } catch {
+      // Shift itself was created; assignment error is non-fatal (e.g. scope/overlap)
+    }
+  }
+
+  return {
+    id: shiftId > 0 ? String(shiftId) : String(createdShift?.id ?? Date.now()),
+    collaboratorId: dto.collaboratorId,
+    collaboratorName: dto.collaboratorName,
+    role: dto.role,
+    department: dto.department,
+    avatarUrl: dto.avatarUrl,
+    date: dto.date,
+    startTime: dto.startTime,
+    endTime: dto.endTime,
+    presetName: dto.presetName,
+    status: dto.status ?? 'published',
+    hours: dto.hours,
+    breakDuration: dto.breakDuration,
+    assignedRole: dto.assignedRole,
+    notes: dto.notes,
+  };
 }
 
 export async function updateShiftAssignment(
   id: string,
   dto: UpdateShiftAssignmentDto
 ): Promise<ShiftAssignment> {
-  return apiRequest<ShiftAssignment>(
+  const payload: Record<string, unknown> = {};
+  if (dto.date && dto.startTime) {
+    const startIso = combineDateAndTimeToIso(dto.date, dto.startTime);
+    payload.startTime = startIso;
+    if (dto.endTime) {
+      payload.endTime = combineDateAndTimeToIso(dto.date, dto.endTime, new Date(startIso));
+    }
+  }
+  if (dto.role || dto.assignedRole) {
+    payload.role = toBackendShiftRole(dto.assignedRole || dto.role);
+  }
+
+  const res = await apiRequest<MaybeEnvelopedItem<Record<string, unknown>>>(
     `/shifts/${id}`,
-    { method: 'PATCH', body: JSON.stringify(dto) },
+    { method: 'PUT', body: JSON.stringify(payload) },
     'Failed to update shift assignment.',
   );
+  return normalizeShiftRecord(unwrapItem(res));
 }
 
 export async function deleteShiftAssignment(id: string): Promise<boolean> {
@@ -278,12 +533,20 @@ export async function fetchShiftSwapRequests(
   if (params?.requester_id) query.set('requester_id', params.requester_id);
   if (params?.recipient_id) query.set('recipient_id', params.recipient_id);
 
-  const data = await apiRequest<MaybeEnvelopedList<ShiftSwapRequest>>(
-    `/v1/shift-swaps?${query.toString()}`,
-    { method: 'GET' },
-    'Failed to fetch shift swaps.',
-  );
-  return unwrapList(data);
+  try {
+    const data = await apiRequest<MaybeEnvelopedList<ShiftSwapRequest>>(
+      `/v1/shift-swaps?${query.toString()}`,
+      { method: 'GET' },
+      'Failed to fetch shift swaps.',
+    );
+    return unwrapList(data);
+  } catch (err) {
+    // Backend does not expose /v1/shift-swaps yet; return empty list cleanly instead of failing the view
+    if (err instanceof ApiError && err.status === 404) {
+      return [];
+    }
+    throw err;
+  }
 }
 
 export async function approveShiftSwapRequest(

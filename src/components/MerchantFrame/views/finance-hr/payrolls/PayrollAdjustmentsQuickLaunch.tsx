@@ -73,7 +73,7 @@ export const PayrollAdjustmentsQuickLaunch: React.FC<
   };
 
   // ── [ RE-SYNC WITH ENTRIES ] Action ──────────────────────────────────────
-  const handleReSync = () => {
+  const handleReSync = async () => {
     setIsProcessing(true);
     try {
       const recalculated = resyncPayrollEntriesWithAdjustments(
@@ -81,7 +81,10 @@ export const PayrollAdjustmentsQuickLaunch: React.FC<
         adjustments,
       );
 
-      onReSyncWithEntries?.(recalculated);
+      const maybePromise = onReSyncWithEntries?.(recalculated);
+      if (maybePromise && typeof (maybePromise as Promise<unknown>).then === 'function') {
+        await maybePromise;
+      }
       onEntriesChange?.(recalculated);
 
       showFeedback(
@@ -89,7 +92,9 @@ export const PayrollAdjustmentsQuickLaunch: React.FC<
       );
     } catch (err) {
       console.error('Failed to re-sync adjustments with entries:', err);
-      showFeedback('Failed to re-sync adjustments with payroll entries.');
+      showFeedback(
+        err instanceof Error ? err.message : 'Failed to re-sync adjustments with payroll entries.',
+      );
     } finally {
       setIsProcessing(false);
     }

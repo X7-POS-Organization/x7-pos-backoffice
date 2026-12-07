@@ -33,7 +33,7 @@ export const PayrollEntriesQuickLaunch: React.FC<PayrollEntriesQuickLaunchProps>
   const targetCount = hasSelection ? effectiveSelectedIds.length : entries.length;
 
   // ── [ RE-CALCULATE NET PAY ] Action ────────────────────────────────────────
-  const handleRecalculate = () => {
+  const handleRecalculate = async () => {
     setIsProcessing(true);
     try {
       const recalculated = recalculatePayrollEntries(
@@ -41,7 +41,10 @@ export const PayrollEntriesQuickLaunch: React.FC<PayrollEntriesQuickLaunchProps>
         hasSelection ? effectiveSelectedIds : undefined,
       );
 
-      onRecalculateNetPay?.(recalculated);
+      const maybePromise = onRecalculateNetPay?.(recalculated);
+      if (maybePromise && typeof (maybePromise as Promise<unknown>).then === 'function') {
+        await maybePromise;
+      }
       onEntriesChange?.(recalculated);
 
       setFeedbackMessage(
@@ -52,7 +55,9 @@ export const PayrollEntriesQuickLaunch: React.FC<PayrollEntriesQuickLaunchProps>
       setTimeout(() => setFeedbackMessage(null), 3000);
     } catch (err) {
       console.error('Failed to recalculate payroll entries:', err);
-      setFeedbackMessage('Failed to recalculate net pay formulas.');
+      setFeedbackMessage(
+        err instanceof Error ? err.message : 'Failed to recalculate net pay formulas.',
+      );
       setTimeout(() => setFeedbackMessage(null), 3000);
     } finally {
       setIsProcessing(false);

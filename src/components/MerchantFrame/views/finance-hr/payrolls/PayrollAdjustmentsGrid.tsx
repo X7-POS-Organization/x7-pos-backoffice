@@ -30,6 +30,7 @@ export const PayrollAdjustmentsGrid: React.FC<PayrollAdjustmentsGridProps> = ({
   searchQuery = '',
   selectedType = 'ALL',
   selectedTypeFilter,
+  selectedRowIds = [],
   onSelectAdjustment,
   onEditAdjustment,
   onDeleteAdjustment,
@@ -119,12 +120,29 @@ export const PayrollAdjustmentsGrid: React.FC<PayrollAdjustmentsGridProps> = ({
     return filterPayrollAdjustments(dataset, searchQuery, effectiveFilterType);
   }, [includeDeleted, internalAdjustments, payrollEntryId, searchQuery, selectedType, selectedTypeFilter]);
 
-  // Row Inspection Click
+  // Row Selection Click (selects without opening inspector drawer)
   const handleRowClick = (adj: PayrollAdjustment) => {
-    setInspectorAdjustment(adj);
-    setIsInspectorOpen(true);
     onSelectAdjustment?.(adj);
   };
+
+  // Explicit Eye-Button Inspection Click
+  const handleInspectAdjustment = (adj: PayrollAdjustment, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setInspectorAdjustment(adj);
+    setIsInspectorOpen(true);
+  };
+
+  // Close inspector on Escape
+  useEffect(() => {
+    if (!isInspectorOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        handleCloseInspector();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isInspectorOpen]);
 
   const handleCloseInspector = () => {
     setIsInspectorOpen(false);
@@ -351,6 +369,7 @@ export const PayrollAdjustmentsGrid: React.FC<PayrollAdjustmentsGridProps> = ({
 
               const isBonus = String(adj.adjustment_type || '').toUpperCase() === 'BONUS';
               const isDeleting = deletingId === adj.id;
+              const isSelected = selectedRowIds.some((id) => String(id) === String(adj.id));
 
               return (
                 <tr
@@ -358,15 +377,28 @@ export const PayrollAdjustmentsGrid: React.FC<PayrollAdjustmentsGridProps> = ({
                   onClick={() => handleRowClick(adj)}
                   data-testid={`adjustment-row-${adj.id}`}
                   data-adjustment-type={adj.adjustment_type}
+                  data-selected={isSelected ? 'true' : 'false'}
                   className={`group cursor-pointer transition-colors duration-150 ${
                     isDeleted
                       ? 'bg-zinc-50/70 opacity-60 text-zinc-400 line-through'
+                      : isSelected
+                      ? 'bg-red-50/50 hover:bg-red-50/70'
                       : 'hover:bg-zinc-50/80'
                   }`}
                 >
-                  {/* Adjustment ID */}
+                  {/* Adjustment ID & Selection Indicator */}
                   <td className="py-3 px-4 font-mono font-bold text-[11px] text-[#1d1c17] whitespace-nowrap">
-                    #{adj.id}
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`material-symbols-outlined text-base transition-colors ${
+                          isSelected ? 'text-[#ae001a]' : 'text-zinc-300 group-hover:text-zinc-500'
+                        }`}
+                        aria-hidden="true"
+                      >
+                        {isSelected ? 'check_box' : 'check_box_outline_blank'}
+                      </span>
+                      <span>#{adj.id}</span>
+                    </div>
                   </td>
 
                   {/* Payroll Entry ID */}
@@ -446,7 +478,7 @@ export const PayrollAdjustmentsGrid: React.FC<PayrollAdjustmentsGridProps> = ({
                       {/* View / Inspect */}
                       <button
                         type="button"
-                        onClick={() => handleRowClick(adj)}
+                        onClick={(e) => handleInspectAdjustment(adj, e)}
                         data-testid={`action-inspect-${adj.id}`}
                         title="Inspect adjustment details"
                         className="p-1 text-zinc-400 hover:text-[#ae001a] rounded hover:bg-zinc-100 transition-colors cursor-pointer"
@@ -497,12 +529,18 @@ export const PayrollAdjustmentsGrid: React.FC<PayrollAdjustmentsGridProps> = ({
 
       {/* ── Slide-over Detail Inspector Drawer ───────────────────────────── */}
       {isInspectorOpen && inspectorAdjustment && (
-        <aside
-          role="dialog"
-          aria-label="Payroll Adjustment Details"
-          className="fixed inset-y-0 right-0 z-50 w-full max-w-md bg-white shadow-2xl border-l border-[#e8e2d8] flex flex-col justify-between font-['Poppins',sans-serif] animate-in slide-in-from-right duration-200"
-          data-testid="adjustment-inspector-drawer"
-        >
+        <>
+          <div
+            aria-hidden="true"
+            onClick={handleCloseInspector}
+            className="fixed inset-0 top-16 z-[65] bg-black/30 backdrop-blur-[1px]"
+          />
+          <aside
+            role="dialog"
+            aria-label="Payroll Adjustment Details"
+            className="fixed top-16 bottom-0 right-0 z-[70] w-full max-w-md bg-white shadow-2xl border-l border-[#e8e2d8] flex flex-col justify-between font-['Poppins',sans-serif] animate-in slide-in-from-right duration-200"
+            data-testid="adjustment-inspector-drawer"
+          >
           <div className="p-6 overflow-y-auto no-scrollbar space-y-5">
             <div className="flex items-center justify-between pb-4 border-b border-[#e8e2d8]">
               <div>
@@ -641,8 +679,16 @@ export const PayrollAdjustmentsGrid: React.FC<PayrollAdjustmentsGridProps> = ({
             >
               {isPayrollAdjustmentSoftDeleted(inspectorAdjustment) ? 'Restore' : 'Soft Delete'}
             </button>
+            <button
+              type="button"
+              onClick={handleCloseInspector}
+              className="px-4 py-2 bg-white hover:bg-zinc-100 text-[#1d1c17] text-xs font-bold rounded-lg border border-[#e8e2d8] transition-colors cursor-pointer"
+            >
+              Close
+            </button>
           </div>
-        </aside>
+          </aside>
+        </>
       )}
     </div>
   );

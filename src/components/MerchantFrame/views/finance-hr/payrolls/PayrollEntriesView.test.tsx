@@ -154,4 +154,35 @@ describe('PayrollEntriesView', () => {
       expect(screen.getByText(/no payroll entries found/i)).toBeInTheDocument();
     });
   });
+
+  it('persists soft-delete to backend via DELETE /payroll-entries/:id when deleting a row', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(httpModule.apiRequest).mockImplementation(async (path, init) => {
+      if (init?.method === 'DELETE') return undefined;
+      if (typeof path === 'string' && path.startsWith('/payroll-entries')) {
+        return { data: SAMPLE_ENTRIES };
+      }
+      return { data: [] };
+    });
+
+    try {
+      render(<PayrollEntriesView payrollRunId={1} />);
+
+      await waitFor(() => {
+        expect(screen.getByText('Carlos Mendoza')).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByTestId('delete-entry-btn-PE-1001'));
+
+      await waitFor(() => {
+        expect(httpModule.apiRequest).toHaveBeenCalledWith(
+          '/payroll-entries/PE-1001',
+          expect.objectContaining({ method: 'DELETE' }),
+          expect.any(String),
+        );
+      });
+    } finally {
+      confirmSpy.mockRestore();
+    }
+  });
 });

@@ -123,6 +123,7 @@ export const TimeClockKioskView: React.FC<TimeClockKioskViewProps> = ({
   const [overrideError, setOverrideError] = useState<string | null>(null);
 
   // Punch Success Modal / Splash State
+  const [isSubmittingPunch, setIsSubmittingPunch] = useState<boolean>(false);
   const [lastPunchSuccess, setLastPunchSuccess] = useState<{
     collaboratorName: string;
     punchType: PunchType;
@@ -136,6 +137,7 @@ export const TimeClockKioskView: React.FC<TimeClockKioskViewProps> = ({
     setBadgeInput('');
     setAuthError(null);
     setAuthenticatedAccount(null);
+    setPunchState('OFF_DUTY');
     setShiftEval(null);
     setShowOverrideModal(false);
     setPendingPunchType(null);
@@ -143,18 +145,19 @@ export const TimeClockKioskView: React.FC<TimeClockKioskViewProps> = ({
     setSupervisorPin('');
     setOverrideReason('');
     setOverrideError(null);
+    setIsSubmittingPunch(false);
     setLastPunchSuccess(null);
     setCapturedPhotoUrl(undefined);
   };
 
-  // Auto-reset splash screen timer (5 seconds)
-  useEffect(() => {
-    if (!lastPunchSuccess) return;
-    const timer = setTimeout(() => {
-      resetTerminal();
-    }, 5000);
-    return () => clearTimeout(timer);
-  }, [lastPunchSuccess]);
+  // Dismiss confirmation card while keeping the collaborator signed in so they can Clock Out / Start Break
+  const handleContinueSession = () => {
+    if (lastPunchSuccess) {
+      setPunchState(lastPunchSuccess.nextState);
+    }
+    setLastPunchSuccess(null);
+    setAuthError(null);
+  };
 
   // Keypad Handlers
   const handleKeypadDigit = (digit: string) => {
@@ -192,11 +195,23 @@ export const TimeClockKioskView: React.FC<TimeClockKioskViewProps> = ({
     }
 
     if (res.account) {
-      setAuthenticatedAccount(res.account);
-      const state = await getCollaboratorPunchState(res.account.collaboratorId);
+      let state: CollaboratorPunchState;
+      try {
+        state = await getCollaboratorPunchState(res.account.collaboratorId);
+      } catch {
+        state = 'OFF_DUTY';
+      }
+
+      let evalRes: ShiftEvaluationResult | null;
+      try {
+        evalRes = await evaluateScheduledShift(res.account.collaboratorId);
+      } catch {
+        evalRes = null;
+      }
+
       setPunchState(state);
-      const evalRes = await evaluateScheduledShift(res.account.collaboratorId);
       setShiftEval(evalRes);
+      setAuthenticatedAccount(res.account);
       setAuthError(null);
     }
   };
@@ -233,32 +248,41 @@ export const TimeClockKioskView: React.FC<TimeClockKioskViewProps> = ({
   };
 
   const executePunch = async (type: PunchType, overrideLog?: SupervisorOverrideLog) => {
-    if (!authenticatedAccount) return;
+    if (!authenticatedAccount || isSubmittingPunch) return;
 
-    const photo = captureSnapshot();
-    setCapturedPhotoUrl(photo);
+    setIsSubmittingPunch(true);
+    setAuthError(null);
+    try {
+      const photo = captureSnapshot();
+      setCapturedPhotoUrl(photo);
 
-    const res = await submitPunch({
-      collaboratorId: authenticatedAccount.collaboratorId,
-      punchType: type,
-      photoUrl: photo,
-      supervisorOverride: overrideLog,
-    });
-
-    if (!res.success) {
-      setAuthError(res.error || 'Failed to record punch.');
-      return;
-    }
-
-    if (res.entry) {
-      setLastPunchSuccess({
-        collaboratorName: res.entry.collaboratorName,
-        punchType: res.entry.punchType,
-        formattedTime: res.entry.timeFormatted,
-        nextState: res.entry.punchState,
-        photoUrl: res.entry.photoUrl,
+      const res = await submitPunch({
+        collaboratorId: authenticatedAccount.collaboratorId,
+        punchType: type,
+        photoUrl: photo,
+        supervisorOverride: overrideLog,
       });
-      setShowOverrideModal(false);
+
+      if (!res.success) {
+        setAuthError(res.error || 'Failed to record punch.');
+        return;
+      }
+
+      if (res.entry) {
+        setPunchState(res.entry.punchState);
+        setLastPunchSuccess({
+          collaboratorName: res.entry.collaboratorName,
+          punchType: res.entry.punchType,
+          formattedTime: res.entry.timeFormatted,
+          nextState: res.entry.punchState,
+          photoUrl: res.entry.photoUrl,
+        });
+        setShowOverrideModal(false);
+      }
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Failed to record punch.');
+    } finally {
+      setIsSubmittingPunch(false);
     }
   };
 
@@ -432,13 +456,24 @@ export const TimeClockKioskView: React.FC<TimeClockKioskViewProps> = ({
               </div>
             </div>
 
-            <div className="flex justify-between items-center text-[11px] text-gray-400 pt-1">
-              <span>Auto-reset in 5s...</span>
+            <div className="flex flex-col sm:flex-row justify-between items-center gap-2 text-[11px] text-gray-400 pt-2">
               <button
-                onClick={resetTerminal}
-                className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold uppercase text-[11px] rounded-lg shadow transition-all"
+                type="button"
+                onClick={handleContinueSession}
+                data-testid="kiosk-continue-session-btn"
+                className="w-full sm:w-auto px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold uppercase text-[11px] rounded-lg shadow transition-all cursor-pointer"
               >
-                Next Punch Now
+                {lastPunchSuccess.nextState === 'WORKING' || lastPunchSuccess.nextState === 'ON_BREAK'
+                  ? 'Continue (Clock Out / Break)'
+                  : 'Back to Actions'}
+              </button>
+              <button
+                type="button"
+                onClick={resetTerminal}
+                data-testid="kiosk-next-employee-btn"
+                className="w-full sm:w-auto px-3.5 py-2 bg-gray-800 hover:bg-gray-700 border border-gray-700 text-gray-200 font-bold uppercase text-[11px] rounded-lg shadow transition-all cursor-pointer"
+              >
+                Switch User
               </button>
             </div>
           </div>
@@ -702,6 +737,23 @@ export const TimeClockKioskView: React.FC<TimeClockKioskViewProps> = ({
 
             {/* Contextual Action Triggers */}
             <div className="space-y-3">
+              {authError && (
+                <div
+                  role="alert"
+                  data-testid="kiosk-action-error"
+                  className="bg-rose-900/50 border border-rose-600 p-3 rounded-xl text-rose-200 text-xs font-bold flex items-center justify-between gap-2"
+                >
+                  <span>{authError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setAuthError(null)}
+                    className="text-rose-300 hover:text-white text-xs underline cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+
               <h3 className="text-xs font-bold uppercase text-gray-400 tracking-wider">
                 Select Attendance Action Trigger
               </h3>
@@ -710,8 +762,10 @@ export const TimeClockKioskView: React.FC<TimeClockKioskViewProps> = ({
                 {/* CLOCK IN ACTION */}
                 {(punchState === 'OFF_DUTY' || punchState === 'CLOCKED_OUT') && (
                   <button
+                    type="button"
+                    disabled={isSubmittingPunch}
                     onClick={() => handlePunchClick('CLOCK_IN')}
-                    className="col-span-1 sm:col-span-2 py-8 bg-gradient-to-r from-emerald-600 to-emerald-700 hover:from-emerald-500 hover:to-emerald-600 text-white font-black text-2xl uppercase tracking-wider rounded-2xl shadow-xl hover:shadow-emerald-600/30 transition-all flex items-center justify-center gap-3 active:scale-[0.99]"
+                    className="col-span-1 sm:col-span-2 py-8 bg-gradient-to-r from-emerald-600 to-emerald-700 hover:from-emerald-500 hover:to-emerald-600 disabled:opacity-50 text-white font-black text-2xl uppercase tracking-wider rounded-2xl shadow-xl hover:shadow-emerald-600/30 transition-all flex items-center justify-center gap-3 active:scale-[0.99] cursor-pointer"
                   >
                     <span className="material-symbols-outlined text-4xl">login</span>
                     CLOCK IN (START SHIFT)
@@ -721,8 +775,10 @@ export const TimeClockKioskView: React.FC<TimeClockKioskViewProps> = ({
                 {/* START BREAK ACTION */}
                 {punchState === 'WORKING' && (
                   <button
+                    type="button"
+                    disabled={isSubmittingPunch}
                     onClick={() => handlePunchClick('START_BREAK')}
-                    className="py-6 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-amber-950 font-black text-xl uppercase tracking-wider rounded-2xl shadow-xl transition-all flex items-center justify-center gap-3 active:scale-[0.99]"
+                    className="py-6 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 disabled:opacity-50 text-amber-950 font-black text-xl uppercase tracking-wider rounded-2xl shadow-xl transition-all flex items-center justify-center gap-3 active:scale-[0.99] cursor-pointer"
                   >
                     <span className="material-symbols-outlined text-3xl">free_breakfast</span>
                     START BREAK
@@ -732,19 +788,23 @@ export const TimeClockKioskView: React.FC<TimeClockKioskViewProps> = ({
                 {/* END BREAK ACTION */}
                 {punchState === 'ON_BREAK' && (
                   <button
+                    type="button"
+                    disabled={isSubmittingPunch}
                     onClick={() => handlePunchClick('END_BREAK')}
-                    className="col-span-1 sm:col-span-2 py-8 bg-gradient-to-r from-emerald-600 to-emerald-700 hover:from-emerald-500 hover:to-emerald-600 text-white font-black text-2xl uppercase tracking-wider rounded-2xl shadow-xl transition-all flex items-center justify-center gap-3 active:scale-[0.99]"
+                    className="py-6 bg-gradient-to-r from-emerald-600 to-emerald-700 hover:from-emerald-500 hover:to-emerald-600 disabled:opacity-50 text-white font-black text-xl uppercase tracking-wider rounded-2xl shadow-xl transition-all flex items-center justify-center gap-3 active:scale-[0.99] cursor-pointer"
                   >
-                    <span className="material-symbols-outlined text-4xl">work_history</span>
+                    <span className="material-symbols-outlined text-3xl">work_history</span>
                     END BREAK (RESUME WORK)
                   </button>
                 )}
 
-                {/* CLOCK OUT ACTION */}
-                {punchState === 'WORKING' && (
+                {/* CLOCK OUT ACTION (available while WORKING or ON_BREAK) */}
+                {(punchState === 'WORKING' || punchState === 'ON_BREAK') && (
                   <button
+                    type="button"
+                    disabled={isSubmittingPunch}
                     onClick={() => handlePunchClick('CLOCK_OUT')}
-                    className="py-6 bg-gradient-to-r from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 text-white font-black text-xl uppercase tracking-wider rounded-2xl shadow-xl transition-all flex items-center justify-center gap-3 active:scale-[0.99]"
+                    className="py-6 bg-gradient-to-r from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 disabled:opacity-50 text-white font-black text-xl uppercase tracking-wider rounded-2xl shadow-xl transition-all flex items-center justify-center gap-3 active:scale-[0.99] cursor-pointer"
                   >
                     <span className="material-symbols-outlined text-3xl">logout</span>
                     CLOCK OUT (END SHIFT)

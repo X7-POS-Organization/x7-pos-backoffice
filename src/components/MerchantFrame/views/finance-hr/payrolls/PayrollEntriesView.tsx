@@ -5,6 +5,10 @@ import { PayrollEntriesGrid } from './PayrollEntriesGrid';
 import { PayrollEntriesQuickLaunch } from './PayrollEntriesQuickLaunch';
 import { PayrollNavHub } from './PayrollNavHub';
 import { ManualPayrollEntryModal } from './ManualPayrollEntryModal';
+import {
+  isPayrollEntrySoftDeleted,
+  persistPayrollEntryUpdate,
+} from './payroll-entries-helpers';
 import { apiRequest } from '@/shared/api/http';
 
 export interface PayrollEntriesViewProps {
@@ -21,6 +25,7 @@ export const PayrollEntriesView: React.FC<PayrollEntriesViewProps> = ({
   const [selectedRowIds, setSelectedRowIds] = useState<(string | number)[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [errorNotice, setErrorNotice] = useState<string | null>(null);
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
 
   // Hydrate entries from backend API
@@ -81,18 +86,60 @@ export const PayrollEntriesView: React.FC<PayrollEntriesViewProps> = ({
 
   const handleSaveEntry = (newEntry: PayrollEntry) => {
     setEntries((prev) => [newEntry, ...prev]);
+    setErrorNotice(null);
     setStatusNotice(`Successfully registered payroll entry for ${newEntry.collaborator_name}.`);
     setTimeout(() => setStatusNotice(null), 4000);
   };
 
+  const handleRecalculateNetPay = async (recalculated: PayrollEntry[]) => {
+    setErrorNotice(null);
+    const selectedSet =
+      selectedRowIds.length > 0 ? new Set(selectedRowIds.map(String)) : null;
+
+    const targetEntries = recalculated.filter(
+      (entry) =>
+        !isPayrollEntrySoftDeleted(entry) &&
+        (!selectedSet || selectedSet.has(String(entry.id))),
+    );
+
+    try {
+      const persisted = await Promise.all(
+        targetEntries.map((entry) => persistPayrollEntryUpdate(entry, payrollRunId)),
+      );
+      const persistedMap = new Map(persisted.map((item) => [String(item.id), item]));
+      setEntries(recalculated.map((item) => persistedMap.get(String(item.id)) ?? item));
+      setStatusNotice(
+        `Recalculated and saved gross & net pay for ${persisted.length} payroll ${
+          persisted.length === 1 ? 'entry' : 'entries'
+        }.`,
+      );
+      setTimeout(() => setStatusNotice(null), 4000);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Failed to persist recalculated payroll entries to server.';
+      setErrorNotice(msg);
+      throw err;
+    }
+  };
+
   const handleBulkAdjustments = () => {
-    setStatusNotice('Bulk Adjustments drawer requested.');
-    setTimeout(() => setStatusNotice(null), 3500);
+    if (onNavigate) {
+      onNavigate('payroll-adjustments');
+    } else {
+      setStatusNotice('Bulk Adjustments drawer requested.');
+      setTimeout(() => setStatusNotice(null), 3500);
+    }
   };
 
   const handleAuditTaxes = () => {
-    setStatusNotice('Audit Taxes initiated for payroll entries.');
-    setTimeout(() => setStatusNotice(null), 3500);
+    if (onNavigate) {
+      onNavigate('payroll-tax-detail');
+    } else {
+      setStatusNotice('Audit Taxes initiated for payroll entries.');
+      setTimeout(() => setStatusNotice(null), 3500);
+    }
   };
 
   return (
@@ -111,6 +158,27 @@ export const PayrollEntriesView: React.FC<PayrollEntriesViewProps> = ({
         </div>
       )}
 
+      {errorNotice && (
+        <div
+          role="alert"
+          data-testid="payroll-entries-error-notice"
+          className="p-3 bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold rounded-lg flex items-center justify-between gap-2 animate-in fade-in"
+        >
+          <div className="flex items-center gap-2">
+            <span className="material-symbols-outlined text-base text-rose-600">error</span>
+            <span>{errorNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setErrorNotice(null)}
+            className="text-rose-500 hover:text-rose-700 p-0.5 rounded cursor-pointer"
+            aria-label="Dismiss error"
+          >
+            <span className="material-symbols-outlined text-sm">close</span>
+          </button>
+        </div>
+      )}
+
       {/* ── Specialized Workspace Header with Real-Time KPIs ────────────── */}
       <PayrollEntriesHeader
         entries={entries}
@@ -123,8 +191,10 @@ export const PayrollEntriesView: React.FC<PayrollEntriesViewProps> = ({
 
       {/* ── Structured Data Grid ────────────────────────────────────────── */}
       <PayrollEntriesGrid
+        payrollRunId={payrollRunId}
         entries={entries}
         searchQuery={searchQuery}
+        selectedRowIds={selectedRowIds}
         onEntriesChange={setEntries}
         onSelectEntry={(entry) => {
           setSelectedRowIds((prev) =>
@@ -139,7 +209,7 @@ export const PayrollEntriesView: React.FC<PayrollEntriesViewProps> = ({
       <PayrollEntriesQuickLaunch
         entries={entries}
         selectedRowIds={selectedRowIds}
-        onEntriesChange={setEntries}
+        onRecalculateNetPay={handleRecalculateNetPay}
         onBulkAdjustments={handleBulkAdjustments}
         onAuditTaxes={handleAuditTaxes}
         isPersistent={false}
