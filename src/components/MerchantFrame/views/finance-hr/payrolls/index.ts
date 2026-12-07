@@ -19,4 +19,13 @@ export * from './PayrollRunsHeader';
 export * from './PayrollRunsGrid';
 export * from './PayrollRunsQuickLaunch';
 export * from './PayrollRunsView';
+export * from './NewPayrollRunModal';
+export * from './PayrollTimeSyncHeader';
+export * from './PayrollTimeSyncGrid';
+export * from './PayrollTimeSyncQuickLaunch';
+export * from './PayrollTimeSyncView';
+export * from './PayrollTipsHeader';
+export * from './PayrollTipsGrid';
+export * from './PayrollTipsQuickLaunch';
+export * from './PayrollTipsView';
 

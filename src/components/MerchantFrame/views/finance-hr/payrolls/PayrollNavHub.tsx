@@ -77,7 +77,7 @@ export const PayrollNavHub: React.FC<PayrollNavHubProps> = ({
           )}
         </div>
 
-        {/* Center Section: 4 Primary Payroll Navigation Tabs */}
+        {/* Center Section: Payroll Sub-Module Navigation Tabs */}
         <div
           role="tablist"
           aria-label="Payroll sub-modules"

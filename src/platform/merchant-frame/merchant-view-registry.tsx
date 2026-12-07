@@ -117,6 +117,8 @@ import { PayrollRunsView } from '@/components/MerchantFrame/views/finance-hr/pay
 import { PayrollEntriesView } from '@/components/MerchantFrame/views/finance-hr/payrolls/PayrollEntriesView';
 import { PayrollAdjustmentsView } from '@/components/MerchantFrame/views/finance-hr/payrolls/PayrollAdjustmentsView';
 import { PayrollTaxDetailView } from '@/components/MerchantFrame/views/finance-hr/payrolls/PayrollTaxDetailView';
+import { PayrollTimeSyncView } from '@/components/MerchantFrame/views/finance-hr/payrolls/PayrollTimeSyncView';
+import { PayrollTipsView } from '@/components/MerchantFrame/views/finance-hr/payrolls/PayrollTipsView';
 import { TimeEntriesView as HrTimeEntriesView } from '@/modules/finance-hr/hr/views/TimeEntriesView';
 import { ContractsView } from '@/modules/finance-hr/hr/views/ContractsView';
 import { ReservationsView } from '@/modules/restaurant-operations/reservations/views/ReservationsView';
@@ -572,6 +574,27 @@ view([
 ));
 view(['payroll-entries', 'payrolls-entries', '/finance-hr/payrolls/entries'], (ctx) => (
   <PayrollEntriesView onNavigate={ctx.onNavigate} />
+));
+view([
+  'payroll-time-sync',
+  'payrolls-time-sync',
+  'time-sync',
+  '/finance-hr/payrolls/time-sync',
+  '/dashboard/payroll-time-sync',
+  '/payrolls/time-sync',
+], (ctx) => (
+  <PayrollTimeSyncView onNavigate={ctx.onNavigate} />
+));
+view([
+  'payroll-tips',
+  'payrolls-tips',
+  'tips-integration',
+  '/finance-hr/payrolls/tips',
+  '/dashboard/payroll-tips',
+  '/payrolls/tips',
+  '/finance-hr/payrolls/tip-pool',
+], (ctx) => (
+  <PayrollTipsView onNavigate={ctx.onNavigate} />
 ));
 view(['payroll-adjustments', 'payrolls-adjustments', '/finance-hr/payrolls/adjustments'], (ctx) => (
   <PayrollAdjustmentsView onNavigate={ctx.onNavigate} />

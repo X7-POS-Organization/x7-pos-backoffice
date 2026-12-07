@@ -743,6 +743,20 @@ const KNOWN_CARD_METADATA: Record<string, CardMetadata> = {
     badge: 'Payslips Calculated',
     badgeVariant: 'blue',
   },
+  'payroll-time-sync': {
+    title: 'Time Entries Synchronization',
+    subtitle: 'HR ATTENDANCE & OVERTIME SYNC',
+    description: 'Synchronize HR clock-in/out logs, audit attendance hours, and convert time tracking to payroll pay components.',
+    badge: 'HR Sync Active',
+    badgeVariant: 'amber',
+  },
+  'payroll-tips': {
+    title: 'POS Tips & Pool Integration',
+    subtitle: 'TIP POOLS & DIRECT DISTRIBUTIONS',
+    description: 'Audit pooled tips and direct tip settlements per payroll cycle, map to employee gross totals, and reconcile with cash drawers.',
+    badge: 'POS Tip Pool Linked',
+    badgeVariant: 'emerald',
+  },
   'payroll-adjustments': {
     title: 'Payroll Adjustments & Bonuses',
     subtitle: 'INCENTIVES & DISCRETIONARY DEDUCTIONS',
