@@ -1,3 +1,4 @@
+import { apiRequest } from '@/shared/api/http';
 import type {
   PayrollAdjustment,
   PayrollAdjustmentType,
@@ -13,7 +14,14 @@ import type {
   PayrollTaxDetail,
   PayrollTaxLine,
   PayrollTaxMetrics,
-  PayrollTaxType,
+  PayrollTimeLogEntry,
+  PayrollTimeSyncMetrics,
+  PayrollTipSettlement,
+  PayrollTipsCashMovement,
+  PayrollTipsMetrics,
+  CollaboratorTipAllocation,
+  TipAllocationMappingStatus,
+  TipCashDrawerReconciliationResult,
   TaxComplianceVerificationResult,
 } from './types';
 
@@ -344,6 +352,20 @@ export const DEFAULT_PAYROLL_NAV_ITEMS: PayrollNavHubItem[] = [
     icon: 'payments',
   },
   {
+    id: 'payroll-time-sync',
+    label: 'TIME ENTRIES SYNC',
+    path: '/finance-hr/payrolls/time-sync',
+    featureId: 'payroll-time-sync',
+    icon: 'schedule',
+  },
+  {
+    id: 'payroll-tips',
+    label: 'TIPS INTEGRATION',
+    path: '/finance-hr/payrolls/tips',
+    featureId: 'payroll-tips',
+    icon: 'card_giftcard',
+  },
+  {
     id: 'payroll-adjustments',
     label: 'PAYROLL ADJUSTMENTS',
     path: '/finance-hr/payrolls/adjustments',
@@ -368,6 +390,8 @@ export const resolveActivePayrollTab = (
 ): PayrollSubModuleId => {
   if (activeTab) {
     const tabLower = activeTab.toLowerCase().trim();
+    if (tabLower.includes('tip')) return 'payroll-tips';
+    if (tabLower.includes('sync') || tabLower.includes('time')) return 'payroll-time-sync';
     if (tabLower.includes('adjustment')) return 'payroll-adjustments';
     if (tabLower.includes('tax')) return 'payroll-tax-detail';
     if (tabLower.includes('run')) return 'payroll-runs';
@@ -377,6 +401,25 @@ export const resolveActivePayrollTab = (
 
   if (currentRoute) {
     const routeLower = currentRoute.toLowerCase().split('?')[0].split('#')[0].replace(/\/+$/, '');
+    if (
+      routeLower.includes('payroll-tips') ||
+      routeLower.includes('/payrolls/tips') ||
+      routeLower.includes('/payrolls/tip-pool') ||
+      routeLower.includes('/payrolls/tips-integration') ||
+      routeLower.endsWith('/tips') ||
+      routeLower.endsWith('/tip-pool')
+    ) {
+      return 'payroll-tips';
+    }
+    if (
+      routeLower.includes('time-sync') ||
+      routeLower.includes('/payrolls/time') ||
+      routeLower.includes('/payrolls/time-entries') ||
+      routeLower.endsWith('/time-sync') ||
+      routeLower.endsWith('/time')
+    ) {
+      return 'payroll-time-sync';
+    }
     if (
       routeLower.includes('adjustment') ||
       routeLower.includes('/payrolls/adjustments') ||
@@ -1393,11 +1436,11 @@ export const batchApprovePayrollRuns = (
   const approvedRuns: PayrollRun[] = [];
 
   const updatedRuns = runs.map((run) => {
-    const isTarget = idSet
-      ? idSet.has(String(run.id))
-      : String(run.status).toUpperCase() === 'CALCULATED';
+    const status = String(run.status).toUpperCase().trim();
+    const matchesScope = !idSet || idSet.has(String(run.id));
 
-    if (isTarget) {
+    // Only CALCULATED cycles can transition to APPROVED; terminal PAID cycles are immutable
+    if (matchesScope && status === 'CALCULATED') {
       const approved: PayrollRun = {
         ...run,
         status: 'APPROVED',
@@ -1426,11 +1469,11 @@ export const batchCalculatePayrollRuns = (
   const calculatedRuns: PayrollRun[] = [];
 
   const updatedRuns = runs.map((run) => {
-    const isTarget = idSet
-      ? idSet.has(String(run.id))
-      : String(run.status).toUpperCase() === 'DRAFT';
+    const status = String(run.status).toUpperCase().trim();
+    const matchesScope = !idSet || idSet.has(String(run.id));
 
-    if (isTarget && (String(run.status).toUpperCase() === 'DRAFT' || hasSelection)) {
+    // Only DRAFT cycles can transition to CALCULATED; terminal PAID cycles are immutable
+    if (matchesScope && status === 'DRAFT') {
       const calcRun: PayrollRun = {
         ...run,
         status: 'CALCULATED',
@@ -1458,11 +1501,11 @@ export const batchDisbursePayrollRuns = (
   const disbursedRuns: PayrollRun[] = [];
 
   const updatedRuns = runs.map((run) => {
-    const isTarget = idSet
-      ? idSet.has(String(run.id))
-      : String(run.status).toUpperCase() === 'APPROVED';
+    const status = String(run.status).toUpperCase().trim();
+    const matchesScope = !idSet || idSet.has(String(run.id));
 
-    if (isTarget && (String(run.status).toUpperCase() === 'APPROVED' || hasSelection)) {
+    // Only APPROVED cycles can transition to PAID; terminal PAID cycles are immutable
+    if (matchesScope && status === 'APPROVED') {
       const disbursed: PayrollRun = {
         ...run,
         status: 'PAID',
@@ -1475,6 +1518,2099 @@ export const batchDisbursePayrollRuns = (
 
   return { updatedRuns, disbursedRuns };
 };
+
+/**
+ * Formats a numeric value representing hours into a clean string (e.g. "160.00 hrs" or "160 hrs").
+ */
+export const formatHours = (
+  hours: number | string | undefined | null,
+  suffix = ' hrs',
+  minDecimals?: number,
+): string => {
+  const num = parseMonetaryValue(hours);
+  const min = minDecimals !== undefined ? minDecimals : (Number.isInteger(num) ? 0 : 1);
+  const formatted = num.toLocaleString('en-US', {
+    minimumFractionDigits: min,
+    maximumFractionDigits: 2,
+  });
+  return suffix ? `${formatted}${suffix}` : formatted;
+};
+
+/**
+ * Computes synchronization metrics between HR attendance records and active payroll runs:
+ * - Total Hours Logged: SUM(regular_hours + overtime_hours + double_overtime_hours) or explicit total_hours
+ * - Regular Hours: SUM(regular_hours)
+ * - Overtime Hours: SUM(overtime_hours + double_overtime_hours)
+ */
+export const calculateTimeSyncMetrics = (
+  entries: Array<{
+    regular_hours?: number | string;
+    overtime_hours?: number | string;
+    double_overtime_hours?: number | string;
+    total_hours?: number | string;
+    [key: string]: unknown;
+  }> = [],
+): PayrollTimeSyncMetrics => {
+  let regularHours = 0;
+  let overtimeHours = 0;
+  let doubleOvertimeHours = 0;
+  let totalHoursLogged = 0;
+
+  for (const entry of entries) {
+    const reg = parseMonetaryValue(entry.regular_hours);
+    const ot = parseMonetaryValue(entry.overtime_hours);
+    const dot = parseMonetaryValue(entry.double_overtime_hours);
+    const explicitTotal = parseMonetaryValue(entry.total_hours);
+
+    regularHours += reg;
+    overtimeHours += ot;
+    doubleOvertimeHours += dot;
+
+    if (explicitTotal > 0) {
+      totalHoursLogged += explicitTotal;
+    } else {
+      totalHoursLogged += (reg + ot + dot);
+    }
+  }
+
+  return {
+    totalHoursLogged,
+    regularHours,
+    overtimeHours: overtimeHours + doubleOvertimeHours,
+    doubleOvertimeHours,
+    syncedEntriesCount: entries.length,
+  };
+};
+
+/**
+ * Normalizes sync status for a time log entry into 'SYNCED' | 'PENDING'.
+ */
+export const normalizeSyncStatus = (
+  entry: PayrollTimeLogEntry,
+): 'SYNCED' | 'PENDING' => {
+  const statusStr = String(entry.sync_status || entry.status || '').toUpperCase();
+  if (statusStr === 'SYNCED') return 'SYNCED';
+  if (statusStr === 'PENDING') return 'PENDING';
+  if (entry.payroll_entry_id !== undefined && entry.payroll_entry_id !== null && entry.payroll_entry_id !== '') {
+    return 'SYNCED';
+  }
+  if (entry.synced === true || entry.approved === true) {
+    return 'SYNCED';
+  }
+  return 'PENDING';
+};
+
+/**
+ * Filters a list of PayrollTimeLogEntry records by search query and sync status filter.
+ */
+export const filterTimeLogs = (
+  logs: PayrollTimeLogEntry[],
+  searchQuery = '',
+  syncStatusFilter: 'ALL' | 'SYNCED' | 'PENDING' | string = 'ALL',
+): PayrollTimeLogEntry[] => {
+  const term = searchQuery.trim().toLowerCase();
+  const filterUpper = (syncStatusFilter || 'ALL').toUpperCase();
+
+  return logs.filter((log) => {
+    // Status check
+    const status = normalizeSyncStatus(log);
+    if (filterUpper !== 'ALL' && status !== filterUpper) {
+      return false;
+    }
+
+    // Search query check
+    if (!term) return true;
+
+    const collabName = String(log.collaborator_name || '').toLowerCase();
+    const collabId = String(log.collaborator_id || '').toLowerCase();
+    const id = String(log.id || '').toLowerCase();
+    const period = String(log.pay_period || log.payroll_period_start || '').toLowerCase();
+    const reason = String(log.adjustment_reason || log.override_reason || '').toLowerCase();
+
+    return (
+      collabName.includes(term) ||
+      collabId.includes(term) ||
+      id.includes(term) ||
+      period.includes(term) ||
+      reason.includes(term)
+    );
+  });
+};
+
+/**
+ * Formats calculation period from a time log entry.
+ */
+export const formatTimeLogPeriod = (entry: PayrollTimeLogEntry): string => {
+  if (entry.pay_period) return String(entry.pay_period);
+  if (entry.payroll_period_start && entry.payroll_period_end) {
+    return `${entry.payroll_period_start} – ${entry.payroll_period_end}`;
+  }
+  if (entry.payroll_period_start) {
+    return `Period starting ${entry.payroll_period_start}`;
+  }
+  return 'Current Cycle';
+};
+
+/**
+ * Formats clock-in/out timestamps into human readable time.
+ */
+export const formatClockTime = (val: string | null | undefined): string => {
+  if (!val) return '—';
+  if (typeof val === 'string' && val.includes('T')) {
+    const parsed = new Date(val);
+    if (!isNaN(parsed.getTime())) {
+      return parsed.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+  }
+  return String(val);
+};
+
+/**
+ * Batch-converts time logs into payroll entries, calculating base pay and overtime pay.
+ * Updates matching PayrollEntry records or generates new entries if none exist.
+ */
+/**
+ * Returns true when a time log is an open punch (has clock_in, no clock_out, and 0 hours logged).
+ * Open unfinished shifts should remain PENDING until clocked out or manually overridden.
+ */
+export const isOpenUnfinishedTimeLog = (log: PayrollTimeLogEntry): boolean => {
+  const hasClockInWithoutClockOut = Boolean(log.clock_in) && !log.clock_out;
+  if (!hasClockInWithoutClockOut) return false;
+  const totalHours =
+    parseMonetaryValue(log.regular_hours) +
+    parseMonetaryValue(log.overtime_hours) +
+    parseMonetaryValue(log.double_overtime_hours);
+  return totalHours === 0;
+};
+
+/**
+ * Batch converts HR attendance time logs into monetary compensation on PayrollEntry records
+ * (`base_pay` and `overtime_pay`), summing all closed logs per collaborator and skipping
+ * open unfinished punches without a clock-out.
+ */
+export const convertTimeLogsToPayrollEntries = (
+  entries: PayrollEntry[],
+  timeLogs: PayrollTimeLogEntry[],
+  options: {
+    defaultHourlyRate?: number;
+    overtimeMultiplier?: number;
+    doubleOvertimeMultiplier?: number;
+    selectedLogIds?: (string | number)[];
+  } = {},
+): {
+  updatedEntries: PayrollEntry[];
+  updatedLogs: PayrollTimeLogEntry[];
+  convertedCount: number;
+} => {
+  const defaultRate = options.defaultHourlyRate ?? 25;
+  const otMult = options.overtimeMultiplier ?? 1.5;
+  const dotMult = options.doubleOvertimeMultiplier ?? 2.0;
+
+  const hasSelection = options.selectedLogIds !== undefined && options.selectedLogIds.length > 0;
+  const selectedSet = hasSelection ? new Set(options.selectedLogIds!.map(String)) : null;
+
+  const logsToProcess = timeLogs.filter((log) => {
+    if (isOpenUnfinishedTimeLog(log)) return false;
+    if (selectedSet) return selectedSet.has(String(log.id));
+    return true;
+  });
+
+  const processedLogIds = new Set(logsToProcess.map((l) => String(l.id)));
+
+  const logMatchesEntry = (log: PayrollTimeLogEntry, entry: PayrollEntry): boolean => {
+    if (log.payroll_entry_id && String(log.payroll_entry_id) === String(entry.id)) {
+      return true;
+    }
+    if (
+      entry.collaborator_id &&
+      log.collaborator_id &&
+      String(entry.collaborator_id) === String(log.collaborator_id)
+    ) {
+      return true;
+    }
+    if (
+      entry.collaborator_name &&
+      log.collaborator_name &&
+      entry.collaborator_name.toLowerCase() === log.collaborator_name.toLowerCase()
+    ) {
+      return true;
+    }
+    return String(entry.id) === String(log.id);
+  };
+
+  // Map each entry by summing ALL matching logs for that collaborator/entry
+  const updatedEntries: PayrollEntry[] = entries.map((entry) => {
+    const matchingLogs = logsToProcess.filter((log) => logMatchesEntry(log, entry));
+
+    if (matchingLogs.length === 0) {
+      return entry;
+    }
+
+    const regHours =
+      Math.round(
+        matchingLogs.reduce((sum, l) => sum + parseMonetaryValue(l.regular_hours), 0) * 100,
+      ) / 100;
+    const otHours =
+      Math.round(
+        matchingLogs.reduce((sum, l) => sum + parseMonetaryValue(l.overtime_hours), 0) * 100,
+      ) / 100;
+    const dotHours =
+      Math.round(
+        matchingLogs.reduce((sum, l) => sum + parseMonetaryValue(l.double_overtime_hours), 0) *
+          100,
+      ) / 100;
+
+    // Rate resolution
+    let rate = defaultRate;
+    const existingBase = parseMonetaryValue(entry.base_pay);
+    const existingRegHours = Number(entry.regular_hours || 0);
+    const ratedLog = matchingLogs.find((l) => parseMonetaryValue(l.hourly_rate) > 0);
+
+    if (ratedLog && ratedLog.hourly_rate) {
+      rate = parseMonetaryValue(ratedLog.hourly_rate);
+    } else if (entry.hourly_rate) {
+      rate = parseMonetaryValue(entry.hourly_rate);
+    } else if (existingBase > 0 && existingRegHours > 0) {
+      rate = existingBase / existingRegHours;
+    }
+
+    const calculatedBasePay = Math.round(regHours * rate * 100) / 100;
+    const calculatedOvertimePay =
+      Math.round((otHours * rate * otMult + dotHours * rate * dotMult) * 100) / 100;
+
+    const tips = parseMonetaryValue(entry.tips_amount ?? entry.tips);
+    const bonuses = parseMonetaryValue(entry.bonuses);
+    const deductions = parseMonetaryValue(entry.deductions);
+    const taxes = parseMonetaryValue(entry.tax_total);
+
+    const grossTotal =
+      Math.round((calculatedBasePay + calculatedOvertimePay + tips + bonuses - deductions) * 100) /
+      100;
+    const netTotal = Math.round(Math.max(0, grossTotal - taxes) * 100) / 100;
+
+    return {
+      ...entry,
+      regular_hours: regHours,
+      overtime_hours: otHours,
+      double_overtime_hours: dotHours,
+      base_pay: calculatedBasePay,
+      overtime_pay: calculatedOvertimePay,
+      gross_total: grossTotal,
+      net_total: netTotal,
+      status: 'CALCULATED',
+      updated_at: new Date().toISOString(),
+    };
+  });
+
+  // Group unmapped logs by collaborator so multiple shifts for the same employee sum into 1 entry
+  const unmappedLogs = logsToProcess.filter(
+    (log) => !updatedEntries.some((entry) => logMatchesEntry(log, entry)),
+  );
+
+  const groupedUnmapped = new Map<string, PayrollTimeLogEntry[]>();
+  for (const log of unmappedLogs) {
+    const groupKey =
+      log.collaborator_id !== undefined && log.collaborator_id !== null
+        ? `collab-${log.collaborator_id}`
+        : log.collaborator_name
+        ? `name-${log.collaborator_name.trim().toLowerCase()}`
+        : `log-${log.id}`;
+    const existingGroup = groupedUnmapped.get(groupKey) ?? [];
+    existingGroup.push(log);
+    groupedUnmapped.set(groupKey, existingGroup);
+  }
+
+  for (const groupLogs of groupedUnmapped.values()) {
+    const primary = groupLogs[0];
+    const regHours =
+      Math.round(
+        groupLogs.reduce((sum, l) => sum + parseMonetaryValue(l.regular_hours), 0) * 100,
+      ) / 100;
+    const otHours =
+      Math.round(
+        groupLogs.reduce((sum, l) => sum + parseMonetaryValue(l.overtime_hours), 0) * 100,
+      ) / 100;
+    const dotHours =
+      Math.round(
+        groupLogs.reduce((sum, l) => sum + parseMonetaryValue(l.double_overtime_hours), 0) * 100,
+      ) / 100;
+    const ratedLog = groupLogs.find((l) => parseMonetaryValue(l.hourly_rate) > 0);
+    const rate = parseMonetaryValue(ratedLog?.hourly_rate) || defaultRate;
+
+    const basePay = Math.round(regHours * rate * 100) / 100;
+    const otPay =
+      Math.round((otHours * rate * otMult + dotHours * rate * dotMult) * 100) / 100;
+    const gross = Math.round((basePay + otPay) * 100) / 100;
+
+    const newEntry: PayrollEntry = {
+      id: primary.payroll_entry_id || `PE-${primary.id}`,
+      entry_id: primary.payroll_entry_id || `PE-${primary.id}`,
+      payroll_run_id: primary.payroll_run_id || 1,
+      collaborator_id: primary.collaborator_id,
+      collaborator_name:
+        primary.collaborator_name || `Collaborator #${primary.collaborator_id || primary.id}`,
+      regular_hours: regHours,
+      overtime_hours: otHours,
+      double_overtime_hours: dotHours,
+      base_pay: basePay,
+      overtime_pay: otPay,
+      gross_total: gross,
+      tax_total: 0,
+      net_total: gross,
+      status: 'CALCULATED',
+      created_at: new Date().toISOString(),
+    };
+    updatedEntries.push(newEntry);
+  }
+
+  // Update processed (closed) time logs to SYNCED status; open logs stay PENDING
+  const updatedLogs: PayrollTimeLogEntry[] = timeLogs.map((log) => {
+    if (processedLogIds.has(String(log.id))) {
+      const matchedEntry = updatedEntries.find((e) => logMatchesEntry(log, e));
+
+      return {
+        ...log,
+        sync_status: 'SYNCED',
+        payroll_entry_id: matchedEntry ? matchedEntry.id : log.payroll_entry_id || `PE-${log.id}`,
+      };
+    }
+    return log;
+  });
+
+  return {
+    updatedEntries,
+    updatedLogs,
+    convertedCount: logsToProcess.length,
+  };
+};
+
+/**
+ * Generates CSV content for a Time Entries Audit Report.
+ */
+export const generateTimeAuditCsv = (timeLogs: PayrollTimeLogEntry[]): string => {
+  const headers = [
+    'Log ID',
+    'Collaborator ID',
+    'Collaborator Name',
+    'Calculation Period',
+    'Clock In',
+    'Clock Out',
+    'Regular Hours',
+    'Overtime Hours',
+    'Total Hours',
+    'Sync Status',
+    'Linked Entry ID',
+    'Overridden',
+    'Adjustment Reason',
+    'Edited By',
+    'Edited At',
+  ];
+
+  const escapeCsv = (str: unknown): string => {
+    if (str === null || str === undefined) return '""';
+    const s = String(str).replace(/"/g, '""');
+    return `"${s}"`;
+  };
+
+  const rows = timeLogs.map((log) => {
+    return [
+      escapeCsv(log.id),
+      escapeCsv(log.collaborator_id ?? ''),
+      escapeCsv(log.collaborator_name ?? ''),
+      escapeCsv(formatTimeLogPeriod(log)),
+      escapeCsv(log.clock_in ?? ''),
+      escapeCsv(log.clock_out ?? ''),
+      escapeCsv(log.regular_hours ?? 0),
+      escapeCsv(log.overtime_hours ?? 0),
+      escapeCsv(
+        log.total_hours ??
+          Number(log.regular_hours || 0) + Number(log.overtime_hours || 0),
+      ),
+      escapeCsv(normalizeSyncStatus(log)),
+      escapeCsv(log.payroll_entry_id ?? ''),
+      escapeCsv(log.is_overridden ? 'YES' : 'NO'),
+      escapeCsv(log.adjustment_reason ?? ''),
+      escapeCsv(log.edited_by ?? ''),
+      escapeCsv(log.edited_at ?? ''),
+    ].join(',');
+  });
+
+  return [headers.join(','), ...rows].join('\r\n');
+};
+
+/**
+ * Triggers browser download for time audit CSV and returns generated string.
+ */
+export const downloadTimeAuditCsv = (
+  timeLogs: PayrollTimeLogEntry[],
+  filename = 'time_audit_export.csv',
+): string => {
+  const csvContent = generateTimeAuditCsv(timeLogs);
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.setAttribute('download', filename);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+  return csvContent;
+};
+
+/**
+ * Clears unpaid / pending time logs from dataset.
+ */
+export const clearUnpaidTimeLogs = (
+  timeLogs: PayrollTimeLogEntry[],
+  selectedIds?: (string | number)[],
+): { remainingLogs: PayrollTimeLogEntry[]; clearedLogs: PayrollTimeLogEntry[] } => {
+  const hasSelection = selectedIds !== undefined && selectedIds.length > 0;
+  const selectedSet = hasSelection ? new Set(selectedIds.map(String)) : null;
+
+  const remainingLogs: PayrollTimeLogEntry[] = [];
+  const clearedLogs: PayrollTimeLogEntry[] = [];
+
+  for (const log of timeLogs) {
+    const isTarget = selectedSet
+      ? selectedSet.has(String(log.id))
+      : normalizeSyncStatus(log) === 'PENDING';
+
+    if (isTarget && (normalizeSyncStatus(log) === 'PENDING' || hasSelection)) {
+      clearedLogs.push(log);
+    } else {
+      remainingLogs.push(log);
+    }
+  }
+
+  return { remainingLogs, clearedLogs };
+};
+
+/**
+ * Computes POS Tip Pool & Direct Tip Distribution KPI metrics for a payroll cycle:
+ * - Total Tips Pooled: SUM of pooled tips (explicit pooled_amount or records originating from tip pools)
+ * - Total Tips Distributed: SUM of settled/distributed/imported tips (direct + pooled distributions)
+ * - Pending Settlements: Count and total monetary amount of settlements awaiting settlement/payroll import
+ */
+export const calculatePayrollTipsMetrics = (
+  settlements: PayrollTipSettlement[] = [],
+): PayrollTipsMetrics => {
+  let totalTipsPooled = 0;
+  let totalTipsDistributed = 0;
+  let pendingSettlementsAmount = 0;
+  let pendingSettlementsCount = 0;
+  let directTipsTotal = 0;
+  let pooledRecordsCount = 0;
+  let distributedRecordsCount = 0;
+  let activeRecordsCount = 0;
+
+  for (const item of settlements) {
+    if (item.deleted_at) continue;
+
+    const status = String(item.status ?? '').toUpperCase().trim();
+    if (status === 'CANCELLED') continue;
+
+    activeRecordsCount++;
+
+    const explicitPooled =
+      item.pooled_amount !== undefined && item.pooled_amount !== null && item.pooled_amount !== ''
+        ? parseMonetaryValue(item.pooled_amount)
+        : null;
+    const explicitDirect =
+      item.direct_amount !== undefined && item.direct_amount !== null && item.direct_amount !== ''
+        ? parseMonetaryValue(item.direct_amount)
+        : null;
+    const explicitDistributed =
+      item.distributed_amount !== undefined &&
+      item.distributed_amount !== null &&
+      item.distributed_amount !== ''
+        ? parseMonetaryValue(item.distributed_amount)
+        : null;
+
+    const baseAmount = parseMonetaryValue(item.total_amount ?? item.amount ?? 0);
+    const source = String(item.tip_source ?? '').toUpperCase().trim();
+    const distType = String(item.distribution_type ?? '').toUpperCase().trim();
+    const isPooledRecord =
+      source === 'POOLED' ||
+      source === 'POOL' ||
+      source === 'TIP_POOL' ||
+      Boolean(item.tip_pool_id) ||
+      Boolean(item.tip_pool_name) ||
+      (distType !== '' && distType !== 'DIRECT');
+    const isDirectRecord = source === 'DIRECT' || distType === 'DIRECT';
+
+    // 1. Pooled tips accumulation
+    if (explicitPooled !== null) {
+      totalTipsPooled += explicitPooled;
+      if (explicitPooled > 0) pooledRecordsCount++;
+    } else if (isPooledRecord) {
+      totalTipsPooled += baseAmount;
+      pooledRecordsCount++;
+    }
+
+    // Direct tips tracking
+    if (explicitDirect !== null) {
+      directTipsTotal += explicitDirect;
+    } else if (isDirectRecord) {
+      directTipsTotal += baseAmount;
+    }
+
+    // 2. Distributed vs. Pending settlement classification
+    const isSettledOrDistributed =
+      status === 'SETTLED' ||
+      status === 'DISTRIBUTED' ||
+      status === 'IMPORTED' ||
+      status === 'PAID' ||
+      Boolean(item.settled_at);
+
+    const isPending = status === 'PENDING' || (!isSettledOrDistributed && status !== 'CANCELLED');
+
+    if (explicitDistributed !== null) {
+      totalTipsDistributed += explicitDistributed;
+      if (explicitDistributed > 0) distributedRecordsCount++;
+      if (isPending) {
+        pendingSettlementsCount++;
+        const remainingPending =
+          baseAmount > explicitDistributed ? baseAmount - explicitDistributed : baseAmount;
+        pendingSettlementsAmount += remainingPending;
+      }
+    } else if (isSettledOrDistributed) {
+      const distAmt =
+        baseAmount > 0 ? baseAmount : (explicitPooled ?? 0) + (explicitDirect ?? 0);
+      totalTipsDistributed += distAmt;
+      distributedRecordsCount++;
+    } else if (isPending) {
+      const pendingAmt =
+        baseAmount > 0 ? baseAmount : (explicitPooled ?? 0) + (explicitDirect ?? 0);
+      pendingSettlementsAmount += pendingAmt;
+      pendingSettlementsCount++;
+    }
+  }
+
+  return {
+    totalTipsPooled: Math.round(totalTipsPooled * 100) / 100,
+    totalTipsDistributed: Math.round(totalTipsDistributed * 100) / 100,
+    pendingSettlementsAmount: Math.round(pendingSettlementsAmount * 100) / 100,
+    pendingSettlementsCount,
+    directTipsTotal: Math.round(directTipsTotal * 100) / 100,
+    pooledRecordsCount,
+    distributedRecordsCount,
+    totalRecordsCount: activeRecordsCount,
+  };
+};
+
+const roundToTwoDecimals = (val: number): number => Math.round((val + Number.EPSILON) * 100) / 100;
+
+/**
+ * Extracts a YYYY-MM-DD date string from an ISO datetime or date string for safe period comparison.
+ */
+const extractIsoDateOnly = (dateStr?: string | null): string | null => {
+  if (!dateStr || typeof dateStr !== 'string') return null;
+  const match = dateStr.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+  if (match) return match[1];
+  const parsed = new Date(dateStr);
+  if (isNaN(parsed.getTime())) return null;
+  return parsed.toISOString().slice(0, 10);
+};
+
+/**
+ * Resolves a human-friendly collaborator name from a tip settlement record.
+ */
+export const getTipSettlementCollaboratorName = (settlement: PayrollTipSettlement): string => {
+  if (settlement.collaborator_name && String(settlement.collaborator_name).trim()) {
+    return String(settlement.collaborator_name).trim();
+  }
+  const nested = settlement.collaborator as
+    | { name?: string; first_name?: string; last_name?: string }
+    | undefined;
+  if (nested?.name && nested.name.trim()) {
+    return nested.name.trim();
+  }
+  if (nested?.first_name || nested?.last_name) {
+    return `${nested.first_name ?? ''} ${nested.last_name ?? ''}`.trim();
+  }
+  if (settlement.collaborator_id !== undefined && settlement.collaborator_id !== '') {
+    return `Collaborator #${settlement.collaborator_id}`;
+  }
+  return `Staff #${settlement.id}`;
+};
+
+/**
+ * Aggregates POS tip settlement records by collaborator for the active payroll period,
+ * computing pooled tips, direct tips, total distributions (2-decimal precision), and
+ * reconciliation status against PayrollEntry.tips_amount.
+ */
+export const aggregateTipSettlementsByCollaborator = (
+  settlements: PayrollTipSettlement[] = [],
+  payrollEntries: PayrollEntry[] = [],
+  options: {
+    periodStart?: string;
+    periodEnd?: string;
+    confirmedCollaboratorKeys?: Set<string>;
+  } = {},
+): CollaboratorTipAllocation[] => {
+  const startOnly = extractIsoDateOnly(options.periodStart);
+  const endOnly = extractIsoDateOnly(options.periodEnd);
+
+  // Filter active settlements for the requested payroll period
+  const eligibleSettlements = settlements.filter((item) => {
+    if (item.deleted_at) return false;
+    const status = String(item.status ?? '').toUpperCase().trim();
+    if (status === 'CANCELLED') return false;
+
+    if (startOnly || endOnly) {
+      // Use earning/creation date first so confirming a prior payroll period after period_end
+      // does not shift the settlement outside its payroll cycle window.
+      const recordDate = extractIsoDateOnly(item.created_at ?? item.settled_at);
+      if (recordDate) {
+        if (startOnly && recordDate < startOnly) return false;
+        if (endOnly && recordDate > endOnly) return false;
+      }
+    }
+
+    return true;
+  });
+
+  // Group settlements by collaborator key
+  const groupMap = new Map<
+    string,
+    {
+      collaboratorKey: string;
+      collaborator_id?: string | number;
+      collaborator_name: string;
+      collaborator_role?: string;
+      pooledTipsAmount: number;
+      directTipsAmount: number;
+      settledAmount: number;
+      pendingAmount: number;
+      tipPoolNames: Set<string>;
+      payrollEntryId?: string | number | null;
+      settlements: PayrollTipSettlement[];
+      allConfirmed: boolean;
+      latestConfirmedAt?: string | null;
+    }
+  >();
+
+  for (const item of eligibleSettlements) {
+    const collabName = getTipSettlementCollaboratorName(item);
+    const key =
+      item.collaborator_id !== undefined &&
+      item.collaborator_id !== null &&
+      String(item.collaborator_id).trim() !== ''
+        ? `collab-${String(item.collaborator_id).trim()}`
+        : `name-${collabName.toLowerCase()}`;
+
+    const nestedCollab = item.collaborator as { role?: string } | undefined;
+    const role = item.collaborator_role || nestedCollab?.role;
+
+    let bucket = groupMap.get(key);
+    if (!bucket) {
+      bucket = {
+        collaboratorKey: key,
+        collaborator_id: item.collaborator_id,
+        collaborator_name: collabName,
+        collaborator_role: role,
+        pooledTipsAmount: 0,
+        directTipsAmount: 0,
+        settledAmount: 0,
+        pendingAmount: 0,
+        tipPoolNames: new Set<string>(),
+        payrollEntryId: item.payroll_entry_id ?? null,
+        settlements: [],
+        allConfirmed: true,
+        latestConfirmedAt: null,
+      };
+      groupMap.set(key, bucket);
+    }
+
+    if (!bucket.collaborator_role && role) {
+      bucket.collaborator_role = role;
+    }
+    if (!bucket.payrollEntryId && item.payroll_entry_id) {
+      bucket.payrollEntryId = item.payroll_entry_id;
+    }
+    if (item.tip_pool_name && String(item.tip_pool_name).trim()) {
+      bucket.tipPoolNames.add(String(item.tip_pool_name).trim());
+    }
+
+    const explicitPooled =
+      item.pooled_amount !== undefined && item.pooled_amount !== null && item.pooled_amount !== ''
+        ? parseMonetaryValue(item.pooled_amount)
+        : null;
+    const explicitDirect =
+      item.direct_amount !== undefined && item.direct_amount !== null && item.direct_amount !== ''
+        ? parseMonetaryValue(item.direct_amount)
+        : null;
+
+    const baseAmount = parseMonetaryValue(item.total_amount ?? item.amount ?? 0);
+    const source = String(item.tip_source ?? '').toUpperCase().trim();
+    const distType = String(item.distribution_type ?? '').toUpperCase().trim();
+    const isPooledRecord =
+      source === 'POOLED' ||
+      source === 'POOL' ||
+      source === 'TIP_POOL' ||
+      Boolean(item.tip_pool_id) ||
+      Boolean(item.tip_pool_name) ||
+      (distType !== '' && distType !== 'DIRECT');
+
+    let recordTotal = baseAmount;
+    if (explicitPooled !== null || explicitDirect !== null) {
+      const p = explicitPooled ?? 0;
+      const d = explicitDirect ?? 0;
+      bucket.pooledTipsAmount += p;
+      bucket.directTipsAmount += d;
+      if (recordTotal <= 0) {
+        recordTotal = p + d;
+      }
+    } else if (isPooledRecord) {
+      bucket.pooledTipsAmount += baseAmount;
+    } else {
+      bucket.directTipsAmount += baseAmount;
+    }
+
+    const status = String(item.status ?? '').toUpperCase().trim();
+    const isSettled =
+      status === 'SETTLED' ||
+      status === 'DISTRIBUTED' ||
+      status === 'IMPORTED' ||
+      status === 'PAID' ||
+      Boolean(item.settled_at);
+
+    if (isSettled) {
+      bucket.settledAmount += recordTotal;
+    } else {
+      bucket.pendingAmount += recordTotal;
+    }
+
+    const isItemConfirmed =
+      Boolean(item.is_confirmed) ||
+      status === 'IMPORTED' ||
+      (Boolean(item.payroll_entry_id) && isSettled);
+
+    if (!isItemConfirmed) {
+      bucket.allConfirmed = false;
+    }
+    if (typeof item.confirmed_at === 'string' && item.confirmed_at) {
+      bucket.latestConfirmedAt = item.confirmed_at;
+    }
+
+    bucket.settlements.push(item);
+  }
+
+  // Convert buckets into sorted CollaboratorTipAllocation rows and match PayrollEntry
+  const allocations: CollaboratorTipAllocation[] = [];
+
+  for (const bucket of groupMap.values()) {
+    const pooledTipsAmount = roundToTwoDecimals(bucket.pooledTipsAmount);
+    const directTipsAmount = roundToTwoDecimals(bucket.directTipsAmount);
+    const totalTipsAmount = roundToTwoDecimals(pooledTipsAmount + directTipsAmount);
+    const settledAmount = roundToTwoDecimals(bucket.settledAmount);
+    const pendingAmount = roundToTwoDecimals(bucket.pendingAmount);
+
+    // Match against existing PayrollEntry
+    const matchedEntry = payrollEntries.find((entry) => {
+      if (
+        bucket.payrollEntryId &&
+        String(entry.id ?? entry.entry_id) === String(bucket.payrollEntryId)
+      ) {
+        return true;
+      }
+      if (
+        bucket.collaborator_id !== undefined &&
+        entry.collaborator_id !== undefined &&
+        String(entry.collaborator_id) === String(bucket.collaborator_id)
+      ) {
+        return true;
+      }
+      const entryCollabName = getPayrollCollaboratorName(entry);
+      if (
+        entryCollabName &&
+        entryCollabName.toLowerCase() === bucket.collaborator_name.toLowerCase()
+      ) {
+        return true;
+      }
+      return false;
+    });
+
+    const currentPayrollEntryTips = matchedEntry
+      ? roundToTwoDecimals(parseMonetaryValue(matchedEntry.tips_amount ?? matchedEntry.tips ?? 0))
+      : 0;
+    const variance = roundToTwoDecimals(totalTipsAmount - currentPayrollEntryTips);
+
+    const explicitlyConfirmed = Boolean(
+      options.confirmedCollaboratorKeys?.has(bucket.collaboratorKey),
+    );
+    const matchedAndAligned =
+      Boolean(matchedEntry) &&
+      Math.abs(variance) < 0.005 &&
+      pendingAmount === 0 &&
+      totalTipsAmount > 0;
+
+    const mappingStatus: TipAllocationMappingStatus =
+      explicitlyConfirmed || (bucket.allConfirmed && Math.abs(variance) < 0.005) || matchedAndAligned
+        ? 'CONFIRMED'
+        : 'PENDING';
+
+    allocations.push({
+      collaboratorKey: bucket.collaboratorKey,
+      collaborator_id: bucket.collaborator_id,
+      collaborator_name: bucket.collaborator_name,
+      collaborator_role: bucket.collaborator_role,
+      pooledTipsAmount,
+      directTipsAmount,
+      totalTipsAmount,
+      settledAmount,
+      pendingAmount,
+      settlementsCount: bucket.settlements.length,
+      tipPoolNames: Array.from(bucket.tipPoolNames),
+      payrollEntryId: matchedEntry?.id ?? matchedEntry?.entry_id ?? bucket.payrollEntryId ?? null,
+      currentPayrollEntryTips,
+      variance,
+      mappingStatus,
+      settlements: bucket.settlements,
+      confirmedAt: bucket.latestConfirmedAt ?? null,
+    });
+  }
+
+  return allocations.sort((a, b) => a.collaborator_name.localeCompare(b.collaborator_name));
+};
+
+/**
+ * Filters aggregated collaborator tip allocations by search query and confirmation status.
+ */
+export const filterCollaboratorTipAllocations = (
+  allocations: CollaboratorTipAllocation[],
+  searchQuery = '',
+  statusFilter: 'ALL' | TipAllocationMappingStatus | string = 'ALL',
+): CollaboratorTipAllocation[] => {
+  const term = searchQuery.trim().toLowerCase();
+  const normalizedStatus = (statusFilter || 'ALL').toUpperCase().trim();
+
+  return allocations.filter((row) => {
+    if (normalizedStatus !== 'ALL' && row.mappingStatus !== normalizedStatus) {
+      return false;
+    }
+
+    if (!term) return true;
+
+    const name = row.collaborator_name.toLowerCase();
+    const collabId = String(row.collaborator_id ?? '').toLowerCase();
+    const role = String(row.collaborator_role ?? '').toLowerCase();
+    const entryId = String(row.payrollEntryId ?? '').toLowerCase();
+    const pools = row.tipPoolNames.join(' ').toLowerCase();
+
+    return (
+      name.includes(term) ||
+      collabId.includes(term) ||
+      role.includes(term) ||
+      entryId.includes(term) ||
+      pools.includes(term)
+    );
+  });
+};
+
+/**
+ * Auto-updates PayrollEntry.tips_amount (and recalculates gross_total and net_total)
+ * for a confirmed collaborator tip allocation. If no matching PayrollEntry exists yet,
+ * creates a mapped PayrollEntry record for the collaborator.
+ */
+export const applyTipAllocationToPayrollEntries = (
+  payrollEntries: PayrollEntry[],
+  allocation: CollaboratorTipAllocation,
+  payrollRunId?: string | number,
+): { updatedEntry: PayrollEntry; updatedEntries: PayrollEntry[] } => {
+  const tipsAmount = roundToTwoDecimals(allocation.totalTipsAmount);
+  const nowIso = new Date().toISOString();
+
+  let matchedIndex = -1;
+  for (let i = 0; i < payrollEntries.length; i++) {
+    const entry = payrollEntries[i];
+    if (
+      allocation.payrollEntryId &&
+      String(entry.id ?? entry.entry_id) === String(allocation.payrollEntryId)
+    ) {
+      matchedIndex = i;
+      break;
+    }
+    if (
+      allocation.collaborator_id !== undefined &&
+      entry.collaborator_id !== undefined &&
+      String(entry.collaborator_id) === String(allocation.collaborator_id)
+    ) {
+      matchedIndex = i;
+      break;
+    }
+    const entryName = getPayrollCollaboratorName(entry);
+    if (entryName && entryName.toLowerCase() === allocation.collaborator_name.toLowerCase()) {
+      matchedIndex = i;
+      break;
+    }
+  }
+
+  if (matchedIndex >= 0) {
+    const existing = payrollEntries[matchedIndex];
+    const basePay = parseMonetaryValue(existing.base_pay);
+    const overtimePay = parseMonetaryValue(existing.overtime_pay);
+    const doubleOvertimePay = parseMonetaryValue(existing.double_overtime_pay);
+    const bonuses = parseMonetaryValue(existing.bonuses);
+    const deductions = parseMonetaryValue(existing.deductions);
+    const taxTotal = parseMonetaryValue(existing.tax_total);
+
+    const grossTotal = roundToTwoDecimals(
+      basePay + overtimePay + doubleOvertimePay + tipsAmount + bonuses - deductions,
+    );
+    const netTotal = roundToTwoDecimals(grossTotal - taxTotal);
+
+    const updatedEntry: PayrollEntry = {
+      ...existing,
+      tips_amount: tipsAmount,
+      tips: tipsAmount,
+      gross_total: grossTotal,
+      net_total: netTotal,
+      updated_at: nowIso,
+    };
+
+    const updatedEntries = payrollEntries.map((entry, idx) =>
+      idx === matchedIndex ? updatedEntry : entry,
+    );
+
+    return { updatedEntry, updatedEntries };
+  }
+
+  // No existing PayrollEntry found: synthesize a mapped entry so downstream views can consume it
+  const syntheticId =
+    allocation.payrollEntryId ||
+    `PE-TIP-${allocation.collaborator_id ?? allocation.collaboratorKey}`;
+
+  const createdEntry: PayrollEntry = {
+    id: syntheticId,
+    entry_id: syntheticId,
+    payroll_run_id: payrollRunId ?? allocation.settlements[0]?.payroll_run_id ?? 1,
+    collaborator_id: allocation.collaborator_id,
+    collaborator_name: allocation.collaborator_name,
+    base_pay: 0,
+    overtime_pay: 0,
+    double_overtime_pay: 0,
+    tips_amount: tipsAmount,
+    tips: tipsAmount,
+    bonuses: 0,
+    deductions: 0,
+    gross_total: tipsAmount,
+    tax_total: 0,
+    net_total: tipsAmount,
+    status: 'CALCULATED',
+    created_at: nowIso,
+    updated_at: nowIso,
+  };
+
+  return {
+    updatedEntry: createdEntry,
+    updatedEntries: [...payrollEntries, createdEntry],
+  };
+};
+
+/**
+ * Batch-synchronizes POS tip settlement totals directly into corresponding PayrollEntry.tips_amount
+ * records, recalculating gross_total and net_total with 2-decimal precision.
+ */
+export const syncTipsToPayrollEntries = (
+  payrollEntries: PayrollEntry[],
+  tipSettlements: PayrollTipSettlement[],
+  options: {
+    payrollRunId?: string | number;
+    periodStart?: string;
+    periodEnd?: string;
+    selectedSettlementIds?: (string | number)[];
+    selectedCollaboratorKeys?: string[];
+  } = {},
+): {
+  updatedEntries: PayrollEntry[];
+  updatedSettlements: PayrollTipSettlement[];
+  syncedCollaboratorsCount: number;
+  totalTipsSynced: number;
+} => {
+  const hasSelectedSettlementIds =
+    options.selectedSettlementIds !== undefined && options.selectedSettlementIds.length > 0;
+  const selectedIdSet = hasSelectedSettlementIds
+    ? new Set(options.selectedSettlementIds!.map(String))
+    : null;
+
+  const hasSelectedCollabKeys =
+    options.selectedCollaboratorKeys !== undefined && options.selectedCollaboratorKeys.length > 0;
+  const selectedCollabSet = hasSelectedCollabKeys
+    ? new Set(options.selectedCollaboratorKeys!)
+    : null;
+
+  const targetSettlements = selectedIdSet
+    ? tipSettlements.filter((s) => selectedIdSet.has(String(s.id)))
+    : tipSettlements;
+
+  let allocations = aggregateTipSettlementsByCollaborator(targetSettlements, payrollEntries, {
+    periodStart: options.periodStart,
+    periodEnd: options.periodEnd,
+  });
+
+  if (selectedCollabSet) {
+    allocations = allocations.filter((a) => selectedCollabSet.has(a.collaboratorKey));
+  }
+
+  let runningEntries = [...payrollEntries];
+  const nowIso = new Date().toISOString();
+  const syncedSettlementEntryMap = new Map<string, string | number>();
+  let totalTipsSynced = 0;
+
+  for (const allocation of allocations) {
+    const { updatedEntry, updatedEntries } = applyTipAllocationToPayrollEntries(
+      runningEntries,
+      allocation,
+      options.payrollRunId,
+    );
+    runningEntries = updatedEntries;
+    totalTipsSynced = roundToTwoDecimals(totalTipsSynced + allocation.totalTipsAmount);
+
+    const entryId = updatedEntry.id ?? updatedEntry.entry_id ?? '';
+    for (const s of allocation.settlements) {
+      syncedSettlementEntryMap.set(String(s.id), entryId);
+    }
+  }
+
+  const updatedSettlements = tipSettlements.map((item) => {
+    const idKey = String(item.id);
+    if (!syncedSettlementEntryMap.has(idKey)) return item;
+    const mappedEntryId = syncedSettlementEntryMap.get(idKey);
+    return {
+      ...item,
+      status: 'SETTLED',
+      payroll_entry_id: mappedEntryId || item.payroll_entry_id,
+      settled_at: item.settled_at ?? nowIso,
+      is_confirmed: true,
+      confirmed_at: nowIso,
+    };
+  });
+
+  return {
+    updatedEntries: runningEntries,
+    updatedSettlements,
+    syncedCollaboratorsCount: allocations.length,
+    totalTipsSynced,
+  };
+};
+
+/**
+ * Reconciles POS tip settlements against Cash Drawer tip movements to surface
+ * discrepancies before finalizing employee gross payroll totals.
+ */
+export const reconcileTipsWithCashDrawers = (
+  tipSettlements: PayrollTipSettlement[] = [],
+  cashTipMovements: PayrollTipsCashMovement[] = [],
+): TipCashDrawerReconciliationResult => {
+  const activeSettlements = tipSettlements.filter(
+    (s) => !s.deleted_at && String(s.status ?? '').toUpperCase().trim() !== 'CANCELLED',
+  );
+
+  let totalCashTipsSettled = 0;
+  let totalPayrollTips = 0;
+  let pendingCashCount = 0;
+  let pendingCashAmount = 0;
+  const discrepancies: string[] = [];
+
+  for (const s of activeSettlements) {
+    const method = String(s.settlement_method ?? 'PAYROLL').toUpperCase().trim();
+    const status = String(s.status ?? '').toUpperCase().trim();
+    const amount = roundToTwoDecimals(parseMonetaryValue(s.total_amount ?? s.amount ?? 0));
+
+    if (amount < 0) {
+      discrepancies.push(`Settlement #${s.id} has a negative tip amount ($${amount.toFixed(2)}).`);
+    }
+
+    if (method === 'CASH') {
+      if (status === 'PENDING') {
+        pendingCashCount++;
+        pendingCashAmount = roundToTwoDecimals(pendingCashAmount + amount);
+      } else {
+        totalCashTipsSettled = roundToTwoDecimals(totalCashTipsSettled + amount);
+      }
+    } else if (method === 'PAYROLL' || method === 'BANK_TRANSFER') {
+      totalPayrollTips = roundToTwoDecimals(totalPayrollTips + amount);
+    }
+  }
+
+  let totalCashDrawerTipOut = 0;
+  for (const mov of cashTipMovements) {
+    const movType = String(mov.movement_type ?? 'OUT').toUpperCase().trim();
+    const amt = roundToTwoDecimals(parseMonetaryValue(mov.amount));
+    if (movType === 'OUT') {
+      totalCashDrawerTipOut = roundToTwoDecimals(totalCashDrawerTipOut + amt);
+    } else if (movType === 'IN') {
+      totalCashDrawerTipOut = roundToTwoDecimals(totalCashDrawerTipOut - amt);
+    }
+  }
+
+  if (pendingCashCount > 0) {
+    discrepancies.push(
+      `${pendingCashCount} cash tip ${pendingCashCount === 1 ? 'settlement' : 'settlements'} ($${pendingCashAmount.toFixed(2)}) still pending drawer payout.`,
+    );
+  }
+
+  let discrepancyAmount = 0;
+  if (cashTipMovements.length > 0 || totalCashTipsSettled > 0) {
+    const drawerDelta = roundToTwoDecimals(totalCashTipsSettled - totalCashDrawerTipOut);
+    if (cashTipMovements.length > 0 && Math.abs(drawerDelta) >= 0.01) {
+      discrepancyAmount = roundToTwoDecimals(discrepancyAmount + Math.abs(drawerDelta));
+      discrepancies.push(
+        `Cash drawer tip payout variance of $${Math.abs(drawerDelta).toFixed(2)} (POS Cash Settled: $${totalCashTipsSettled.toFixed(2)} vs. Drawer Tip Out: $${totalCashDrawerTipOut.toFixed(2)}).`,
+      );
+    }
+  }
+
+  if (pendingCashAmount > 0) {
+    discrepancyAmount = roundToTwoDecimals(discrepancyAmount + pendingCashAmount);
+  }
+
+  return {
+    reconciled: discrepancies.length === 0,
+    totalCashTipsSettled,
+    totalCashDrawerTipOut: Math.max(0, totalCashDrawerTipOut),
+    totalPayrollTips,
+    discrepancyAmount,
+    discrepancies,
+    checkedSettlementsCount: activeSettlements.length,
+    checkedMovementsCount: cashTipMovements.length,
+  };
+};
+
+/**
+ * Generates a 2-decimal CSV Tip Distribution Report for payroll audit and accounting review.
+ */
+export const generateTipReportCsv = (
+  tipSettlements: PayrollTipSettlement[] = [],
+  payrollEntries: PayrollEntry[] = [],
+  options: { periodStart?: string; periodEnd?: string } = {},
+): string => {
+  const allocations = aggregateTipSettlementsByCollaborator(tipSettlements, payrollEntries, {
+    periodStart: options.periodStart,
+    periodEnd: options.periodEnd,
+  });
+
+  const headers = [
+    'Collaborator ID',
+    'Collaborator Name',
+    'Role',
+    'Settlements Count',
+    'Pooled Tips',
+    'Direct Tips',
+    'Total Distribution',
+    'Mapped PayrollEntry Tips',
+    'Variance',
+    'Mapping Status',
+    'Linked Entry ID',
+    'Tip Pools',
+  ];
+
+  const escapeCsv = (val: unknown): string => {
+    if (val === null || val === undefined) return '""';
+    const str = String(val).replace(/"/g, '""');
+    return `"${str}"`;
+  };
+
+  const rows = allocations.map((row) => {
+    return [
+      escapeCsv(row.collaborator_id ?? ''),
+      escapeCsv(row.collaborator_name),
+      escapeCsv(row.collaborator_role ?? ''),
+      escapeCsv(row.settlementsCount),
+      escapeCsv(row.pooledTipsAmount.toFixed(2)),
+      escapeCsv(row.directTipsAmount.toFixed(2)),
+      escapeCsv(row.totalTipsAmount.toFixed(2)),
+      escapeCsv(row.currentPayrollEntryTips.toFixed(2)),
+      escapeCsv(row.variance.toFixed(2)),
+      escapeCsv(row.mappingStatus),
+      escapeCsv(row.payrollEntryId ?? ''),
+      escapeCsv(row.tipPoolNames.join('; ')),
+    ].join(',');
+  });
+
+  return [headers.join(','), ...rows].join('\r\n');
+};
+
+/**
+ * Triggers a browser download for the Tip Distribution Report CSV and returns the CSV content.
+ */
+export const downloadTipReportCsv = (
+  tipSettlements: PayrollTipSettlement[] = [],
+  payrollEntries: PayrollEntry[] = [],
+  filename = `payroll_tips_report_${new Date().toISOString().slice(0, 10)}.csv`,
+  options: { periodStart?: string; periodEnd?: string } = {},
+): string => {
+  const csvContent = generateTipReportCsv(tipSettlements, payrollEntries, options);
+  if (typeof document !== 'undefined') {
+    const encodedUri = 'data:text/csv;charset=utf-8,\uFEFF' + encodeURIComponent(csvContent);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', filename);
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+  return csvContent;
+};
+
+/**
+ * Normalizes a PayrollRun record returned from the NestJS backend so UI filters,
+ * badges, and transition rules consistently receive uppercase statuses.
+ */
+export const normalizePayrollRunRecord = (run: PayrollRun): PayrollRun => {
+  const rawStatus = String(run.status ?? 'DRAFT').toUpperCase().trim();
+  return {
+    ...run,
+    status: rawStatus as PayrollRunStatus,
+  };
+};
+
+/**
+ * Persists a PayrollRun status update to the NestJS backend.
+ * Uses lowercase enum values (draft | calculated | approved | paid) via PUT /payroll-runs/:id.
+ * If approved_at is rejected by NestJS ValidationPipe (forbidNonWhitelisted), retries PUT
+ * with { status } alone so the backend persists the transition cleanly.
+ */
+export const persistPayrollRunStatus = async (
+  run: PayrollRun,
+  targetStatus: PayrollRunStatus,
+  approvedAt?: string | null,
+): Promise<PayrollRun> => {
+  const backendStatus = targetStatus.toLowerCase();
+  const statusOnlyPayload = { status: backendStatus };
+  const fullPayload: Record<string, unknown> = approvedAt
+    ? { status: backendStatus, approved_at: approvedAt }
+    : statusOnlyPayload;
+
+  let response: unknown;
+  let primaryError: unknown;
+
+  try {
+    response = await apiRequest(
+      `/payroll-runs/${encodeURIComponent(run.id)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(fullPayload),
+      },
+      'Failed to update payroll run status.',
+    );
+  } catch (putErr) {
+    primaryError = putErr;
+
+    // If approved_at was included and rejected by DTO validation (forbidNonWhitelisted),
+    // retry PUT with only { status }.
+    if (approvedAt) {
+      try {
+        response = await apiRequest(
+          `/payroll-runs/${encodeURIComponent(run.id)}`,
+          {
+            method: 'PUT',
+            body: JSON.stringify(statusOnlyPayload),
+          },
+          'Failed to update payroll run status.',
+        );
+        primaryError = null;
+      } catch (retryPutErr) {
+        primaryError = retryPutErr;
+      }
+    }
+
+    // Fallback to PATCH only if PUT did not succeed (e.g. controllers using @Patch)
+    if (primaryError) {
+      try {
+        response = await apiRequest(
+          `/payroll-runs/${encodeURIComponent(run.id)}`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify(statusOnlyPayload),
+          },
+          'Failed to update payroll run status.',
+        );
+        primaryError = null;
+      } catch {
+        // Surface the primary PUT error rather than masking it with Cannot PATCH/POST
+        throw primaryError;
+      }
+    }
+  }
+
+  const rawUpdated =
+    response &&
+    typeof response === 'object' &&
+    'data' in (response as Record<string, unknown>) &&
+    (response as Record<string, unknown>).data
+      ? ((response as Record<string, unknown>).data as Partial<PayrollRun>)
+      : (response as Partial<PayrollRun> | undefined);
+
+  return normalizePayrollRunRecord({
+    ...run,
+    ...(rawUpdated ?? {}),
+    status: targetStatus,
+    approved_at: rawUpdated?.approved_at ?? approvedAt ?? run.approved_at,
+  });
+};
+
+/**
+ * Unwraps a single-item backend response (`{ data: T } | T`).
+ */
+const unwrapSinglePayload = <T,>(response: unknown): Partial<T> | undefined => {
+  if (
+    response &&
+    typeof response === 'object' &&
+    'data' in (response as Record<string, unknown>) &&
+    (response as Record<string, unknown>).data
+  ) {
+    return (response as Record<string, unknown>).data as Partial<T>;
+  }
+  return response && typeof response === 'object' ? (response as Partial<T>) : undefined;
+};
+
+/**
+ * Persists a PayrollTaxDetail soft-delete (DELETE /payroll-tax-details/:id)
+ * or restore (PUT/PATCH /payroll-tax-details/:id) to the NestJS backend.
+ */
+export const persistPayrollTaxDetailDelete = async (
+  taxId: string | number,
+  restore = false,
+): Promise<void> => {
+  const path = `/payroll-tax-details/${encodeURIComponent(taxId)}`;
+
+  if (!restore) {
+    await apiRequest(
+      path,
+      { method: 'DELETE' },
+      `Failed to delete payroll tax detail #${taxId}.`,
+    );
+    return;
+  }
+
+  let primaryError: unknown;
+  try {
+    await apiRequest(
+      path,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ deleted_at: null }),
+      },
+      `Failed to restore payroll tax detail #${taxId}.`,
+    );
+  } catch (putErr) {
+    primaryError = putErr;
+    try {
+      await apiRequest(
+        path,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ deleted_at: null }),
+        },
+        `Failed to restore payroll tax detail #${taxId}.`,
+      );
+    } catch {
+      throw primaryError;
+    }
+  }
+};
+
+/**
+ * Persists recalculated amount/percentage on an existing PayrollTaxDetail
+ * via PUT /payroll-tax-details/:id (with minimal-field retry and PATCH fallback).
+ */
+export const persistPayrollTaxDetailUpdate = async (
+  tax: PayrollTaxDetail,
+): Promise<PayrollTaxDetail> => {
+  const path = `/payroll-tax-details/${encodeURIComponent(tax.id)}`;
+  const amount = Math.round(parseMonetaryValue(tax.amount ?? tax.tax_amount) * 100) / 100;
+  const rawRate = tax.percentage ?? tax.rate ?? tax.tax_rate;
+  const percentage =
+    rawRate !== undefined && rawRate !== null && rawRate !== ''
+      ? Math.round(parseTaxRateValue(rawRate) * 10000) / 10000
+      : undefined;
+
+  const fullPayload: Record<string, unknown> =
+    percentage !== undefined ? { amount, percentage } : { amount };
+  const amountOnlyPayload = { amount };
+
+  let response: unknown;
+  let primaryError: unknown;
+
+  try {
+    response = await apiRequest(
+      path,
+      {
+        method: 'PUT',
+        body: JSON.stringify(fullPayload),
+      },
+      `Failed to update payroll tax detail #${tax.id}.`,
+    );
+  } catch (putErr) {
+    primaryError = putErr;
+
+    if (percentage !== undefined) {
+      try {
+        response = await apiRequest(
+          path,
+          {
+            method: 'PUT',
+            body: JSON.stringify(amountOnlyPayload),
+          },
+          `Failed to update payroll tax detail #${tax.id}.`,
+        );
+        primaryError = null;
+      } catch (retryErr) {
+        primaryError = retryErr;
+      }
+    }
+
+    if (primaryError) {
+      try {
+        response = await apiRequest(
+          path,
+          {
+            method: 'PATCH',
+            body: JSON.stringify(amountOnlyPayload),
+          },
+          `Failed to update payroll tax detail #${tax.id}.`,
+        );
+        primaryError = null;
+      } catch {
+        throw primaryError;
+      }
+    }
+  }
+
+  const saved = unwrapSinglePayload<PayrollTaxDetail>(response);
+  return {
+    ...tax,
+    ...(saved ?? {}),
+    amount,
+    tax_amount: amount,
+    ...(percentage !== undefined ? { percentage, rate: percentage } : {}),
+  };
+};
+
+/**
+ * Persists a PayrollEntry update (PUT /payroll-entries/:id with PATCH fallback)
+ * or creates a new entry (POST /payroll-entries) when the entry has a temporary client ID.
+ */
+export const persistPayrollEntryUpdate = async (
+  entry: PayrollEntry,
+  payrollRunId?: string | number,
+): Promise<PayrollEntry> => {
+  const idStr = String(entry.id ?? '').trim();
+  const isSyntheticId =
+    !idStr || idStr.startsWith('PE-TIP-') || idStr.startsWith('PE-SYNC-');
+
+  const payload = {
+    base_pay: Math.round(parseMonetaryValue(entry.base_pay) * 100) / 100,
+    overtime_pay: Math.round(parseMonetaryValue(entry.overtime_pay) * 100) / 100,
+    double_overtime_pay: Math.round(parseMonetaryValue(entry.double_overtime_pay ?? 0) * 100) / 100,
+    tips_amount: Math.round(parseMonetaryValue(entry.tips_amount ?? entry.tips ?? 0) * 100) / 100,
+    bonuses: Math.round(parseMonetaryValue(entry.bonuses ?? 0) * 100) / 100,
+    deductions: Math.round(parseMonetaryValue(entry.deductions ?? 0) * 100) / 100,
+    tax_total: Math.round(parseMonetaryValue(entry.tax_total ?? 0) * 100) / 100,
+    gross_total: Math.round(parseMonetaryValue(entry.gross_total) * 100) / 100,
+    net_total: Math.round(parseMonetaryValue(entry.net_total) * 100) / 100,
+  };
+
+  if (isSyntheticId) {
+    const collabId = Number(entry.collaborator_id);
+    if (!Number.isFinite(collabId) || collabId <= 0) {
+      return entry;
+    }
+
+    const res = await apiRequest(
+      '/payroll-entries',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          payroll_run_id: Number(payrollRunId ?? entry.payroll_run_id ?? 1),
+          collaborator_id: collabId,
+          ...payload,
+        }),
+      },
+      `Failed to create payroll entry for collaborator #${collabId}.`,
+    );
+    const saved = unwrapSinglePayload<PayrollEntry>(res);
+    return {
+      ...entry,
+      ...(saved ?? {}),
+      id: saved?.id ?? entry.id,
+      ...payload,
+    };
+  }
+
+  const path = `/payroll-entries/${encodeURIComponent(idStr)}`;
+  let response: unknown;
+  let primaryError: unknown;
+
+  try {
+    response = await apiRequest(
+      path,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      },
+      `Failed to update payroll entry #${idStr}.`,
+    );
+  } catch (putErr) {
+    primaryError = putErr;
+    try {
+      response = await apiRequest(
+        path,
+        {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        },
+        `Failed to update payroll entry #${idStr}.`,
+      );
+      primaryError = null;
+    } catch {
+      throw primaryError;
+    }
+  }
+
+  const saved = unwrapSinglePayload<PayrollEntry>(response);
+  return {
+    ...entry,
+    ...(saved ?? {}),
+    ...payload,
+  };
+};
+
+/**
+ * Normalizes a backend TipSettlementResponseDto (camelCase) or snake_case PayrollTipSettlement
+ * into the canonical PayrollTipSettlement shape consumed by Payroll Tips components.
+ */
+export const normalizeTipSettlementRecord = (
+  raw: PayrollTipSettlement | Record<string, unknown>,
+): PayrollTipSettlement => {
+  const item = raw as Record<string, unknown>;
+  const nestedCollab = item.collaborator as { id?: number | string; name?: string; role?: string } | undefined;
+  const nestedShift = item.shift as { id?: number | string; startTime?: string } | undefined;
+
+  const collaboratorId =
+    (item.collaborator_id as number | string | undefined) ??
+    (item.collaboratorId as number | string | undefined) ??
+    nestedCollab?.id;
+
+  const collaboratorName =
+    (item.collaborator_name as string | undefined) ??
+    (item.collaboratorName as string | undefined) ??
+    nestedCollab?.name;
+
+  const totalAmount = parseMonetaryValue(
+    (item.total_amount as number | string | undefined) ??
+      (item.totalAmount as number | string | undefined) ??
+      (item.amount as number | string | undefined),
+  );
+
+  const rawMethod = String(
+    item.settlement_method ?? item.settlementMethod ?? 'PAYROLL',
+  )
+    .toUpperCase()
+    .trim();
+
+  const settledAt =
+    (item.settled_at as string | null | undefined) ??
+    (item.settledAt as string | null | undefined) ??
+    null;
+
+  const createdAt =
+    (item.created_at as string | undefined) ??
+    (item.createdAt as string | undefined) ??
+    nestedShift?.startTime;
+
+  const rawStatus = item.status ? String(item.status).toUpperCase().trim() : '';
+  const resolvedStatus =
+    rawStatus === 'LIQUIDATED'
+      ? 'SETTLED'
+      : rawStatus || (settledAt ? 'SETTLED' : 'PENDING');
+
+  return {
+    ...(raw as PayrollTipSettlement),
+    id: (item.id as string | number) ?? '',
+    company_id: (item.company_id ?? item.companyId) as number | string | undefined,
+    merchant_id: (item.merchant_id ?? item.merchantId) as number | string | undefined,
+    collaborator_id: collaboratorId,
+    collaborator_name: collaboratorName,
+    collaborator_role:
+      (item.collaborator_role as string | undefined) ?? nestedCollab?.role,
+    shift_id: (item.shift_id ?? item.shiftId ?? nestedShift?.id) as number | string | undefined,
+    total_amount: totalAmount,
+    settlement_method: rawMethod,
+    status: resolvedStatus,
+    settled_at: settledAt,
+    created_at: createdAt,
+  };
+};
+
+/**
+ * Normalizes a backend CashTipMovementResponseDto (camelCase) or snake_case record
+ * into PayrollTipsCashMovement for cash drawer reconciliation.
+ */
+export const normalizeCashTipMovementRecord = (
+  raw: PayrollTipsCashMovement | Record<string, unknown>,
+): PayrollTipsCashMovement => {
+  const item = raw as Record<string, unknown>;
+  const nestedDrawer = item.cashDrawer as { id?: number | string } | undefined;
+  const nestedTip = item.tip as { id?: number | string } | undefined;
+  const rawType = String(item.movement_type ?? item.movementType ?? 'IN')
+    .toUpperCase()
+    .trim();
+
+  return {
+    ...(raw as PayrollTipsCashMovement),
+    id: (item.id as string | number) ?? '',
+    cash_drawer_id: (item.cash_drawer_id ?? item.cashDrawerId ?? nestedDrawer?.id) as
+      | number
+      | string
+      | undefined,
+    tip_id: (item.tip_id ?? item.tipId ?? nestedTip?.id) as number | string | undefined,
+    movement_type: rawType === 'OUT' ? 'OUT' : 'IN',
+    amount: parseMonetaryValue(item.amount as number | string | undefined),
+    created_at: (item.created_at ?? item.createdAt) as string | undefined,
+  };
+};
+
+/**
+ * Persists batch liquidation of POS TipSettlements via PATCH /tip-settlements/liquidated
+ * using the NestJS LiquidatedTipSettlementsDto `{ settlementIds: number[] }`.
+ */
+export const persistLiquidateTipSettlements = async (
+  settlementIds: (string | number)[],
+): Promise<void> => {
+  if (settlementIds.length === 0) return;
+
+  const numericIds = settlementIds
+    .map((id) => Number(id))
+    .filter((n) => Number.isInteger(n) && n > 0);
+
+  const payloadIds = numericIds.length > 0 ? numericIds : settlementIds;
+
+  await apiRequest(
+    '/tip-settlements/liquidated',
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ settlementIds: payloadIds }),
+    },
+    'Failed to liquidate tip settlements on server.',
+  );
+};
+
+/**
+ * Persists a single POS TipSettlement status update via PATCH /tip-settlements/liquidated.
+ */
+export const persistTipSettlementStatus = async (
+  settlementId: string | number,
+  _status: 'SETTLED' | 'PENDING' | 'CANCELLED' = 'SETTLED',
+): Promise<void> => {
+  void _status;
+  await persistLiquidateTipSettlements([settlementId]);
+};
+
+export interface MerchantTaxRuleLike {
+  id: number | string;
+  name: string;
+  description?: string;
+  taxType?: 'percentage' | 'fixed' | 'compound' | string;
+  rate: number | string;
+  appliesToTips?: boolean;
+  appliesToOvertime?: boolean;
+  isCompound?: boolean;
+  status?: string;
+}
+
+export interface ComputedTaxDetailPlanItem {
+  existingId?: number | string;
+  payroll_entry_id: number;
+  collaborator_id?: number | string;
+  collaborator_name?: string;
+  tax_type: string;
+  percentage: number;
+  amount: number;
+  taxable_amount: number;
+  ruleName: string;
+}
+
+export interface ComputeTaxDetailsResult {
+  plannedItems: ComputedTaxDetailPlanItem[];
+  updatedEntries: PayrollEntry[];
+  activeRulesCount: number;
+  entriesProcessedCount: number;
+}
+
+/**
+ * Pure calculation engine that crosses active PayrollEntry records with active MerchantTaxRule records.
+ *
+ * - Honors `appliesToOvertime` and `appliesToTips` when computing the taxable base.
+ * - Converts decimal rates from `merchant_tax_rule` (e.g. `0.19`) into 0-100 `percentage` values
+ *   required by `CreatePayrollTaxDetailDto` (`@Min(0) @Max(100)`).
+ * - Processes `percentage` and `fixed` rules first, then applies `compound` rules over
+ *   `(taxableBase + nonCompoundTaxes)`.
+ * - Reuses existing active `PayrollTaxDetail` IDs for matching `(payroll_entry_id, tax_type)`
+ *   to avoid creating duplicate rows on recalculation.
+ * - Recomputes `tax_total` and `net_total = Math.max(0, gross_total - tax_total)` per entry.
+ */
+export const computeTaxDetailsFromRules = (
+  entries: PayrollEntry[],
+  rules: MerchantTaxRuleLike[],
+  existingTaxDetails: PayrollTaxDetail[] = [],
+): ComputeTaxDetailsResult => {
+  const activeRules = rules.filter(
+    (r) => r && String(r.status ?? 'active').toLowerCase() === 'active',
+  );
+  const activeEntries = entries.filter((e) => {
+    if (!e || isPayrollEntrySoftDeleted(e)) return false;
+    const numericId = Number(e.id);
+    return Number.isFinite(numericId) && numericId > 0;
+  });
+
+  if (activeRules.length === 0 || activeEntries.length === 0) {
+    return {
+      plannedItems: [],
+      updatedEntries: entries,
+      activeRulesCount: activeRules.length,
+      entriesProcessedCount: activeEntries.length,
+    };
+  }
+
+  const nonCompoundRules = activeRules.filter(
+    (r) => String(r.taxType ?? '').toLowerCase() !== 'compound' && !r.isCompound,
+  );
+  const compoundRules = activeRules.filter(
+    (r) => String(r.taxType ?? '').toLowerCase() === 'compound' || Boolean(r.isCompound),
+  );
+
+  const activeExistingTaxes = existingTaxDetails.filter(
+    (t) => t && !isPayrollTaxDetailSoftDeleted(t),
+  );
+
+  const plannedItems: ComputedTaxDetailPlanItem[] = [];
+  const updatedEntryMap = new Map<string, PayrollEntry>();
+
+  for (const entry of activeEntries) {
+    const entryId = Number(entry.id);
+    const basePay = parseMonetaryValue(entry.base_pay);
+    const bonuses = parseMonetaryValue(entry.bonuses);
+    const overtimePay =
+      parseMonetaryValue(entry.overtime_pay) + parseMonetaryValue(entry.double_overtime_pay);
+    const tipsPay = parseMonetaryValue(entry.tips_amount ?? entry.tips);
+    const deductions = parseMonetaryValue(entry.deductions);
+
+    const computedGross =
+      parseMonetaryValue(entry.gross_total) ||
+      Math.max(0, Math.round((basePay + bonuses + overtimePay + tipsPay - deductions) * 100) / 100);
+
+    const getTaxableBase = (rule: MerchantTaxRuleLike): number => {
+      let base = basePay + bonuses;
+      if (rule.appliesToOvertime) base += overtimePay;
+      if (rule.appliesToTips) base += tipsPay;
+      return Math.max(0, Math.round(base * 100) / 100);
+    };
+
+    const findExistingId = (ruleName: string): number | string | undefined => {
+      const ruleNameLower = ruleName.trim().toLowerCase();
+      const ruleNameNorm = normalizeTaxType(ruleName);
+      const match = activeExistingTaxes.find((t) => {
+        if (String(t.payroll_entry_id) !== String(entryId)) return false;
+        const existingLower = String(t.tax_type ?? '').trim().toLowerCase();
+        const existingNorm = normalizeTaxType(String(t.tax_type ?? ''));
+        return existingLower === ruleNameLower || existingNorm === ruleNameNorm;
+      });
+      return match?.id;
+    };
+
+    let nonCompoundTaxSum = 0;
+    let totalEntryTax = 0;
+
+    for (const rule of nonCompoundRules) {
+      const ruleName = String(rule.name ?? 'Tax').trim().slice(0, 100) || 'Tax';
+      const taxableBase = getTaxableBase(rule);
+      const rawRate = parseMonetaryValue(rule.rate);
+      const taxTypeMode = String(rule.taxType ?? 'percentage').toLowerCase();
+
+      let amount = 0;
+      let percentage = 0;
+
+      if (taxTypeMode === 'fixed') {
+        amount = Math.round(Math.max(0, rawRate) * 100) / 100;
+        percentage =
+          taxableBase > 0
+            ? Math.min(100, Math.round((amount / taxableBase) * 10000) / 100)
+            : 0;
+      } else {
+        const rateDecimal = rawRate > 1 ? rawRate / 100 : Math.max(0, rawRate);
+        percentage = Math.min(100, Math.max(0, Math.round(rateDecimal * 10000) / 100));
+        amount = Math.round(taxableBase * rateDecimal * 100) / 100;
+      }
+
+      nonCompoundTaxSum += amount;
+      totalEntryTax += amount;
+
+      plannedItems.push({
+        existingId: findExistingId(ruleName),
+        payroll_entry_id: entryId,
+        collaborator_id: entry.collaborator_id,
+        collaborator_name: getPayrollCollaboratorName(entry) || undefined,
+        tax_type: ruleName,
+        percentage,
+        amount,
+        taxable_amount: taxableBase,
+        ruleName,
+      });
+    }
+
+    for (const rule of compoundRules) {
+      const ruleName = String(rule.name ?? 'Compound Tax').trim().slice(0, 100) || 'Compound Tax';
+      const baseForRule = getTaxableBase(rule);
+      const compoundBase = Math.round((baseForRule + nonCompoundTaxSum) * 100) / 100;
+      const rawRate = parseMonetaryValue(rule.rate);
+      const rateDecimal = rawRate > 1 ? rawRate / 100 : Math.max(0, rawRate);
+      const percentage = Math.min(100, Math.max(0, Math.round(rateDecimal * 10000) / 100));
+      const amount = Math.round(compoundBase * rateDecimal * 100) / 100;
+
+      totalEntryTax += amount;
+
+      plannedItems.push({
+        existingId: findExistingId(ruleName),
+        payroll_entry_id: entryId,
+        collaborator_id: entry.collaborator_id,
+        collaborator_name: getPayrollCollaboratorName(entry) || undefined,
+        tax_type: ruleName,
+        percentage,
+        amount,
+        taxable_amount: compoundBase,
+        ruleName,
+      });
+    }
+
+    const roundedTaxTotal = Math.round(totalEntryTax * 100) / 100;
+    const roundedNetTotal = Math.round(Math.max(0, computedGross - roundedTaxTotal) * 100) / 100;
+
+    updatedEntryMap.set(String(entry.id), {
+      ...entry,
+      gross_total: computedGross,
+      tax_total: roundedTaxTotal,
+      net_total: roundedNetTotal,
+    });
+  }
+
+  const updatedEntries = entries.map((e) => updatedEntryMap.get(String(e.id)) ?? e);
+
+  return {
+    plannedItems,
+    updatedEntries,
+    activeRulesCount: activeRules.length,
+    entriesProcessedCount: activeEntries.length,
+  };
+};
+
+export interface GenerateAndPersistPayrollTaxesOptions {
+  payrollRunId?: string | number;
+  entries?: PayrollEntry[];
+  existingTaxDetails?: PayrollTaxDetail[];
+  rules?: MerchantTaxRuleLike[];
+}
+
+export interface GenerateAndPersistPayrollTaxesResult {
+  createdCount: number;
+  updatedCount: number;
+  activeRulesCount: number;
+  entriesProcessedCount: number;
+  taxDetails: PayrollTaxDetail[];
+  updatedEntries: PayrollEntry[];
+}
+
+/**
+ * Generates or updates PayrollTaxDetail records in the backend by applying active
+ * `GET /merchant-tax-rule?status=active` rules across active `PayrollEntry` records,
+ * then persists each entry's updated `tax_total` and `net_total` via `PUT /payroll-entries/:id`.
+ */
+export const generateAndPersistPayrollTaxes = async (
+  options: GenerateAndPersistPayrollTaxesOptions = {},
+): Promise<GenerateAndPersistPayrollTaxesResult> => {
+  const { payrollRunId } = options;
+
+  const unwrapArray = <T,>(res: unknown): T[] => {
+    if (Array.isArray(res)) return res as T[];
+    if (res && typeof res === 'object') {
+      const obj = res as { data?: T[]; items?: T[] };
+      if (Array.isArray(obj.data)) return obj.data;
+      if (Array.isArray(obj.items)) return obj.items;
+    }
+    return [];
+  };
+
+  // 1. Fetch active MerchantTaxRules if not pre-supplied
+  let rules: MerchantTaxRuleLike[] = options.rules ?? [];
+  if (options.rules === undefined) {
+    const rulesRes = await apiRequest<{ data?: MerchantTaxRuleLike[] } | MerchantTaxRuleLike[]>(
+      '/merchant-tax-rule?status=active&limit=100',
+      { method: 'GET' },
+      'Failed to load active merchant tax rules.',
+    );
+    rules = unwrapArray<MerchantTaxRuleLike>(rulesRes);
+  }
+
+  // 2. Fetch PayrollEntries if not pre-supplied
+  let entries: PayrollEntry[] = options.entries ?? [];
+  if (options.entries === undefined) {
+    const entriesPath =
+      payrollRunId !== undefined
+        ? `/payroll-entries?payroll_run_id=${encodeURIComponent(payrollRunId)}&limit=100`
+        : '/payroll-entries?limit=100';
+
+    const entriesRes = await apiRequest<{ data?: PayrollEntry[] } | PayrollEntry[]>(
+      entriesPath,
+      { method: 'GET' },
+      'Failed to load payroll entries for tax calculation.',
+    ).catch(() =>
+      apiRequest<{ data?: PayrollEntry[] } | PayrollEntry[]>(
+        '/payroll-entries?limit=100',
+        { method: 'GET' },
+        'Failed to load payroll entries for tax calculation.',
+      ),
+    );
+    entries = unwrapArray<PayrollEntry>(entriesRes).filter(
+      (item) => item && ('base_pay' in item || 'gross_total' in item || 'net_total' in item),
+    );
+  }
+
+  // 3. Fetch existing PayrollTaxDetails if not pre-supplied
+  let existingTaxDetails: PayrollTaxDetail[] = options.existingTaxDetails ?? [];
+  if (options.existingTaxDetails === undefined) {
+    const taxesRes = await apiRequest<{ data?: PayrollTaxDetail[] } | PayrollTaxDetail[]>(
+      '/payroll-tax-details?limit=100',
+      { method: 'GET' },
+      'Failed to load existing payroll tax details.',
+    );
+    existingTaxDetails = unwrapArray<PayrollTaxDetail>(taxesRes);
+  }
+
+  // 4. Compute planned tax lines and updated entry totals
+  const plan = computeTaxDetailsFromRules(entries, rules, existingTaxDetails);
+  if (plan.plannedItems.length === 0) {
+    return {
+      createdCount: 0,
+      updatedCount: 0,
+      activeRulesCount: plan.activeRulesCount,
+      entriesProcessedCount: plan.entriesProcessedCount,
+      taxDetails: existingTaxDetails,
+      updatedEntries: entries,
+    };
+  }
+
+  // 5. Persist each tax detail (POST new or PUT existing)
+  let createdCount = 0;
+  let updatedCount = 0;
+  const persistedTaxMap = new Map<string, PayrollTaxDetail>();
+  for (const existing of existingTaxDetails) {
+    persistedTaxMap.set(String(existing.id), existing);
+  }
+
+  for (const item of plan.plannedItems) {
+    if (item.existingId !== undefined) {
+      const putRes = await apiRequest(
+        `/payroll-tax-details/${encodeURIComponent(item.existingId)}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({
+            tax_type: item.tax_type,
+            percentage: item.percentage,
+            amount: item.amount,
+          }),
+        },
+        `Failed to update payroll tax detail #${item.existingId}.`,
+      );
+      const saved = unwrapSinglePayload<PayrollTaxDetail>(putRes);
+      const prev = persistedTaxMap.get(String(item.existingId));
+      const merged: PayrollTaxDetail = {
+        ...(prev ?? ({} as PayrollTaxDetail)),
+        ...(saved ?? {}),
+        id: saved?.id ?? item.existingId,
+        payroll_entry_id: saved?.payroll_entry_id ?? item.payroll_entry_id,
+        collaborator_id: prev?.collaborator_id ?? item.collaborator_id,
+        collaborator_name: prev?.collaborator_name ?? item.collaborator_name,
+        tax_type: saved?.tax_type ?? item.tax_type,
+        tax_name: item.ruleName,
+        percentage: item.percentage,
+        rate: item.percentage,
+        amount: item.amount,
+        tax_amount: item.amount,
+        taxable_amount: item.taxable_amount,
+      };
+      persistedTaxMap.set(String(merged.id), merged);
+      updatedCount += 1;
+    } else {
+      const postRes = await apiRequest(
+        '/payroll-tax-details',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            payroll_entry_id: item.payroll_entry_id,
+            tax_type: item.tax_type,
+            percentage: item.percentage,
+            amount: item.amount,
+          }),
+        },
+        `Failed to create payroll tax detail (${item.tax_type}) for entry #${item.payroll_entry_id}.`,
+      );
+      const saved = unwrapSinglePayload<PayrollTaxDetail>(postRes);
+      const created: PayrollTaxDetail = {
+        ...(saved ?? {}),
+        id: saved?.id ?? `TAX-${item.payroll_entry_id}-${Date.now()}-${createdCount}`,
+        payroll_entry_id: saved?.payroll_entry_id ?? item.payroll_entry_id,
+        collaborator_id: item.collaborator_id,
+        collaborator_name: item.collaborator_name,
+        tax_type: saved?.tax_type ?? item.tax_type,
+        tax_name: item.ruleName,
+        percentage: item.percentage,
+        rate: item.percentage,
+        amount: item.amount,
+        tax_amount: item.amount,
+        taxable_amount: item.taxable_amount,
+        created_at: saved?.created_at ?? new Date().toISOString(),
+        deleted_at: null,
+      };
+      persistedTaxMap.set(String(created.id), created);
+      createdCount += 1;
+    }
+  }
+
+  // 6. Persist updated tax_total and net_total back to each affected PayrollEntry
+  const prevEntriesById = new Map(entries.map((e) => [String(e.id), e]));
+  const finalEntries: PayrollEntry[] = [];
+
+  for (const nextEntry of plan.updatedEntries) {
+    const prevEntry = prevEntriesById.get(String(nextEntry.id));
+    const taxChanged =
+      !prevEntry ||
+      parseMonetaryValue(prevEntry.tax_total) !== parseMonetaryValue(nextEntry.tax_total) ||
+      parseMonetaryValue(prevEntry.net_total) !== parseMonetaryValue(nextEntry.net_total);
+
+    if (taxChanged && !isPayrollEntrySoftDeleted(nextEntry)) {
+      const persistedEntry = await persistPayrollEntryUpdate(nextEntry, payrollRunId);
+      finalEntries.push(persistedEntry);
+    } else {
+      finalEntries.push(nextEntry);
+    }
+  }
+
+  return {
+    createdCount,
+    updatedCount,
+    activeRulesCount: plan.activeRulesCount,
+    entriesProcessedCount: plan.entriesProcessedCount,
+    taxDetails: Array.from(persistedTaxMap.values()),
+    updatedEntries: finalEntries,
+  };
+};
+
+
+
 
 
 

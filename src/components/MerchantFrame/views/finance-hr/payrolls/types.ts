@@ -55,7 +55,9 @@ export interface PayrollEntriesGridProps {
   entries?: PayrollEntry[];
   /** Controlled search query to filter rows */
   searchQuery?: string;
-  /** Callback when an entry is selected or row is clicked (opens detail inspector) */
+  /** Currently selected entry IDs for visual highlight and batch actions */
+  selectedRowIds?: (string | number)[];
+  /** Callback when an entry row is clicked/selected */
   onSelectEntry?: (entry: PayrollEntry) => void;
   /** Callback when edit action is clicked */
   onEditEntry?: (entry: PayrollEntry) => void;
@@ -125,7 +127,7 @@ export interface PayrollEntriesQuickLaunchProps {
   /** Optional list of selected entries */
   selectedEntries?: PayrollEntry[];
   /** Callback when net pay recalculation is triggered */
-  onRecalculateNetPay?: (recalculatedEntries: PayrollEntry[]) => void;
+  onRecalculateNetPay?: (recalculatedEntries: PayrollEntry[]) => Promise<void> | void;
   /** Callback when bulk adjustments action is clicked */
   onBulkAdjustments?: () => void;
   /** Callback when export payroll summary is triggered (receives CSV content) */
@@ -136,6 +138,8 @@ export interface PayrollEntriesQuickLaunchProps {
   onEntriesChange?: (updatedEntries: PayrollEntry[]) => void;
   /** Whether recalculation or export is currently processing */
   isLoading?: boolean;
+  /** Allow triggering [ RE-CALCULATE TAXES ] even when tax table is empty (to generate from Tax Rules) */
+  canRecalculateWhenEmpty?: boolean;
   /** Custom export filename */
   exportFilename?: string;
   /** Custom class name */
@@ -148,6 +152,8 @@ export interface PayrollEntriesQuickLaunchProps {
 
 export type PayrollSubModuleId =
   | 'payroll-runs'
+  | 'payroll-time-sync'
+  | 'payroll-tips'
   | 'payroll-entries'
   | 'payroll-adjustments'
   | 'payroll-tax-detail';
@@ -162,7 +168,19 @@ export interface PayrollNavHubItem {
 
 export interface PayrollNavHubProps {
   /** The currently active tab ID */
-  activeTab?: PayrollSubModuleId | 'adjustments' | 'entries' | 'runs' | 'tax-detail' | (string & {});
+  activeTab?:
+    | PayrollSubModuleId
+    | 'adjustments'
+    | 'entries'
+    | 'runs'
+    | 'tax-detail'
+    | 'time-sync'
+    | 'time'
+    | 'time-entries'
+    | 'tips'
+    | 'tip-pool'
+    | 'tips-integration'
+    | (string & {});
   /** Current URL route path, e.g. '/finance-hr/payrolls/entries' */
   currentRoute?: string;
   /** Callback when a navigation tab is clicked */
@@ -278,6 +296,9 @@ export interface PayrollAdjustmentsGridProps {
   /** Alias for selectedType */
   selectedTypeFilter?: 'ALL' | PayrollAdjustmentType | string;
   /** Callback when an adjustment row is clicked/inspected */
+  /** Currently selected adjustment IDs for visual highlight and batch actions */
+  selectedRowIds?: (string | number)[];
+  /** Callback when an adjustment row is clicked/selected */
   onSelectAdjustment?: (adjustment: PayrollAdjustment) => void;
   /** Callback when edit action is clicked */
   onEditAdjustment?: (adjustment: PayrollAdjustment) => void;
@@ -286,7 +307,10 @@ export interface PayrollAdjustmentsGridProps {
   /** Callback when adjustments dataset changes (e.g. after soft-delete) */
   onAdjustmentsChange?: (adjustments: PayrollAdjustment[]) => void;
   /** Callback when an associated payroll entry is recalculated following an adjustment deletion */
-  onPayrollEntryRecalculated?: (updatedEntry: PayrollEntry, adjustment: PayrollAdjustment) => void;
+  onPayrollEntryRecalculated?: (
+    updatedEntry: PayrollEntry,
+    adjustment: PayrollAdjustment,
+  ) => Promise<void> | void;
   /** Callback for refresh */
   onRefresh?: () => void;
   /** Loading state override */
@@ -313,7 +337,7 @@ export interface PayrollAdjustmentsQuickLaunchProps {
   /** Callback when [ IMPORT DEDUCTIONS CSV ] is clicked */
   onImportDeductionsCsv?: (file?: File) => void;
   /** Callback when [ RE-SYNC WITH ENTRIES ] is clicked (receives recalculated PayrollEntry[]) */
-  onReSyncWithEntries?: (recalculatedEntries: PayrollEntry[]) => void;
+  onReSyncWithEntries?: (recalculatedEntries: PayrollEntry[]) => Promise<void> | void;
   /** Callback when [ ADJUSTMENT REPORT ] is clicked (receives CSV content) */
   onAdjustmentReport?: (csvContent: string) => void;
   /** Callback when payroll entries change following re-sync */
@@ -350,7 +374,7 @@ export interface PayrollTaxLine {
   tax_authority?: string;
   description?: string;
   taxable_amount?: number | string;
-  tax_amount: number | string;
+  tax_amount?: number | string;
   amount?: number | string;
   percentage?: number | string;
   rate?: number | string;
@@ -440,7 +464,7 @@ export interface PayrollTaxDetail {
 }
 
 export interface PayrollTaxDetailGridProps {
-  /** The payroll run ID used to hydrate tax details via GET /payroll-taxes?payroll_run_id={id} */
+  /** The payroll run ID used to hydrate tax details via GET /payroll-tax-details?payroll_run_id={id} */
   payrollRunId?: string | number;
   /** Optional payroll entry ID to filter tax details for a specific entry */
   payrollEntryId?: string | number;
@@ -456,7 +480,9 @@ export interface PayrollTaxDetailGridProps {
   selectedTaxType?: string;
   /** Alias for selectedTaxType */
   selectedTypeFilter?: string;
-  /** Callback when a tax detail row is clicked/inspected */
+  /** Currently selected tax detail IDs for visual highlight and batch actions */
+  selectedRowIds?: (string | number)[];
+  /** Callback when a tax detail row is clicked/selected */
   onSelectTaxDetail?: (detail: PayrollTaxDetail) => void;
   /** Callback when edit action is clicked */
   onEditTaxDetail?: (detail: PayrollTaxDetail) => void;
@@ -496,7 +522,7 @@ export interface PayrollTaxDetailQuickLaunchProps {
   /** Optional list of selected tax details */
   selectedTaxDetails?: PayrollTaxDetail[];
   /** Callback when [ RE-CALCULATE TAXES ] is clicked */
-  onRecalculateTaxes?: (recalculated: PayrollTaxDetail[]) => void;
+  onRecalculateTaxes?: (recalculated: PayrollTaxDetail[]) => Promise<void> | void;
   /** Callback when [ EXPORT TAX FILING REPORT ] is clicked (receives CSV content) */
   onExportTaxFilingReport?: (csvContent: string) => void;
   /** Callback when [ VERIFY COMPLIANCE ] is clicked */
@@ -507,6 +533,8 @@ export interface PayrollTaxDetailQuickLaunchProps {
   onTaxDetailsChange?: (updatedTaxDetails: PayrollTaxDetail[]) => void;
   /** Whether recalculation or export is currently processing */
   isLoading?: boolean;
+  /** Allow triggering [ RE-CALCULATE TAXES ] even when tax table is empty (to generate from Tax Rules) */
+  canRecalculateWhenEmpty?: boolean;
   /** Custom export filename */
   exportFilename?: string;
   /** Custom class name */
@@ -617,7 +645,9 @@ export interface PayrollRunsGridProps {
   selectedStatus?: 'ALL' | PayrollRunStatus | string;
   /** Whether to hide the internal toolbar when parent provides header controls */
   hideToolbar?: boolean;
-  /** Callback when a run row is clicked/inspected */
+  /** Currently selected run IDs (for visual highlighting and batch actions) */
+  selectedRowIds?: (string | number)[];
+  /** Callback when a run row is clicked/selected */
   onSelectRun?: (run: PayrollRun) => void;
   /** Callback when approval action is triggered, sets approved_at = NOW() */
   onApproveRun?: (run: PayrollRun) => Promise<void> | void;
@@ -672,5 +702,464 @@ export interface PayrollRunsViewProps {
   merchantId?: string | number;
   initialRuns?: PayrollRun[];
 }
+
+// ── Time Entries Synchronization Types ─────────────────────────────────────
+
+export interface PayrollTimeSyncMetrics {
+  totalHoursLogged: number;
+  regularHours: number;
+  overtimeHours: number;
+  doubleOvertimeHours?: number;
+  syncedEntriesCount?: number;
+  pendingSyncCount?: number;
+  lastSyncedAt?: string | null;
+}
+
+export interface TimeLogAuditRecord {
+  id?: string | number;
+  time_entry_id?: string | number;
+  edited_by?: string;
+  edited_by_user_id?: string | number;
+  previous_regular_hours: number;
+  new_regular_hours: number;
+  previous_overtime_hours: number;
+  new_overtime_hours: number;
+  reason: string;
+  notes?: string;
+  timestamp: string;
+}
+
+export type TimeSyncStatus = 'SYNCED' | 'PENDING' | 'synced' | 'pending';
+
+export interface PayrollTimeLogEntry {
+  id: string | number;
+  collaborator_id?: string | number;
+  collaborator_name?: string;
+  collaborator_role?: string;
+  collaborator_avatar?: string;
+  payroll_run_id?: string | number;
+  payroll_period_id?: string | number;
+  payroll_period_start?: string;
+  payroll_period_end?: string;
+  pay_period?: string;
+  clock_in?: string;
+  clock_out?: string | null;
+  break_minutes?: number;
+  regular_hours?: number | string;
+  overtime_hours?: number | string;
+  double_overtime_hours?: number | string;
+  total_hours?: number | string;
+  sync_status?: TimeSyncStatus | string;
+  status?: string;
+  approved?: boolean;
+  payroll_entry_id?: string | number | null;
+  is_overridden?: boolean;
+  is_edited?: boolean;
+  adjustment_reason?: string | null;
+  override_reason?: string | null;
+  edited_by?: string | null;
+  edited_at?: string | null;
+  audit_logs?: TimeLogAuditRecord[];
+  [key: string]: unknown;
+}
+
+export interface PayrollTimeSyncGridProps {
+  /** Optional active payroll run ID for API hydration */
+  payrollRunId?: string | number;
+  /** Optional calculation period start */
+  periodStart?: string;
+  /** Optional calculation period end */
+  periodEnd?: string;
+  /** Time entries dataset */
+  timeLogs?: PayrollTimeLogEntry[];
+  /** Alias for timeLogs */
+  timeEntries?: PayrollTimeLogEntry[];
+  /** Alias for timeLogs */
+  entries?: PayrollTimeLogEntry[];
+  /** Alias for timeLogs */
+  dataset?: PayrollTimeLogEntry[];
+  /** Controlled search query */
+  searchQuery?: string;
+  /** Controlled sync status filter ('ALL' | 'SYNCED' | 'PENDING') */
+  syncStatusFilter?: 'ALL' | 'SYNCED' | 'PENDING' | string;
+  /** Callback when sync status filter changes */
+  onSyncStatusFilterChange?: (filter: 'ALL' | 'SYNCED' | 'PENDING' | string) => void;
+  /** Callback when search query changes */
+  onSearchChange?: (query: string) => void;
+  /** Selected row IDs for visual highlight */
+  selectedRowIds?: (string | number)[];
+  /** Callback when a time log is selected */
+  onSelectTimeLog?: (entry: PayrollTimeLogEntry) => void;
+  /** Callback when hours are manually overridden */
+  onOverrideHours?: (
+    updatedEntry: PayrollTimeLogEntry,
+    auditRecord: TimeLogAuditRecord,
+  ) => Promise<PayrollTimeLogEntry | void> | PayrollTimeLogEntry | void;
+  /** Callback when time logs dataset changes */
+  onTimeLogsChange?: (updatedLogs: PayrollTimeLogEntry[]) => void;
+  /** Alias for onTimeLogsChange */
+  onEntriesChange?: (updatedLogs: PayrollTimeLogEntry[]) => void;
+  /** Callback to trigger re-sync or refresh */
+  onRefresh?: () => void;
+  /** Loading indicator */
+  isLoading?: boolean;
+  /** Hours suffix (default ' hrs') */
+  hoursSuffix?: string;
+  /** Custom class name */
+  className?: string;
+}
+
+export interface PayrollTimeSyncHeaderProps {
+  /** Optional time entries / logs to derive metrics from */
+  timeEntries?: (PayrollTimeLogEntry | PayrollEntry)[];
+  /** Alias for timeEntries */
+  timeLogs?: (PayrollTimeLogEntry | PayrollEntry)[];
+  /** Alias for timeEntries */
+  entries?: (PayrollTimeLogEntry | PayrollEntry)[];
+  /** Alias for timeEntries */
+  dataset?: (PayrollTimeLogEntry | PayrollEntry)[];
+  /** Optional pre-computed sync metrics override */
+  metrics?: Partial<PayrollTimeSyncMetrics>;
+  /** Optional active payroll run ID */
+  payrollRunId?: string | number;
+  /** Primary title (defaults to 'HR TIME ENTRIES SYNC CONTROL') */
+  title?: string;
+  /** Subtitle description */
+  description?: string;
+  /** Action handler for [ FETCH & SYNC TIME LOGS ] */
+  onFetchAndSync?: () => Promise<unknown> | unknown;
+  /** Alias for onFetchAndSync */
+  onSync?: () => Promise<unknown> | unknown;
+  /** Callback fired after synchronization completes */
+  onSyncComplete?: (metrics: PayrollTimeSyncMetrics, syncedRecords?: unknown[]) => void;
+  /** Optional navigation handler */
+  onNavigate?: (destination: string) => void;
+  /** Loading state */
+  isLoading?: boolean;
+  /** External sync in progress state */
+  isSyncing?: boolean;
+  /** Timestamp or label indicating when last sync occurred */
+  lastSyncedAt?: string | Date | null;
+  /** Custom suffix for hours (default ' hrs') */
+  hoursSuffix?: string;
+  /** Custom class name */
+  className?: string;
+  /** Children or custom slot */
+  children?: React.ReactNode;
+}
+
+export interface PayrollTimeSyncQuickLaunchProps {
+  /** The time logs to process / convert */
+  timeLogs?: PayrollTimeLogEntry[];
+  /** Alias for timeLogs */
+  timeEntries?: PayrollTimeLogEntry[];
+  /** Alias for timeLogs */
+  dataset?: PayrollTimeLogEntry[];
+  /** Selected log IDs (if partial batch processing) */
+  selectedRowIds?: (string | number)[];
+  /** Selected time log objects */
+  selectedLogs?: PayrollTimeLogEntry[];
+  /** Target payroll entries to update with converted pay */
+  payrollEntries?: PayrollEntry[];
+  /** Alias for payrollEntries */
+  entries?: PayrollEntry[];
+  /** Default hourly rate used if collaborator has no explicit rate (default 25.00) */
+  defaultHourlyRate?: number;
+  /** Overtime multiplier (default 1.5) */
+  overtimeMultiplier?: number;
+  /** Double overtime multiplier (default 2.0) */
+  doubleOvertimeMultiplier?: number;
+  /** Callback when [ CONVERT HOURS TO PAY ] is executed */
+  onConvertHoursToPay?: (
+    updatedEntries: PayrollEntry[],
+    updatedLogs: PayrollTimeLogEntry[],
+  ) => Promise<void> | void;
+  /** Callback when payroll entries change */
+  onEntriesChange?: (updatedEntries: PayrollEntry[]) => void;
+  /** Callback when time logs change */
+  onTimeLogsChange?: (updatedLogs: PayrollTimeLogEntry[]) => void;
+  /** Callback when [ EXPORT TIME AUDIT ] is clicked (receives CSV content) */
+  onExportTimeAudit?: (csvContent: string) => void;
+  /** Callback when [ CLEAR UNPAID LOGS ] is clicked (receives remaining & cleared logs) */
+  onClearUnpaidLogs?: (
+    remainingLogs: PayrollTimeLogEntry[],
+    clearedLogs: PayrollTimeLogEntry[],
+  ) => Promise<void> | void;
+  /** Loading / processing state */
+  isLoading?: boolean;
+  /** Custom export filename */
+  exportFilename?: string;
+  /** Whether the bar is persistent / sticky above footer (default true) */
+  isPersistent?: boolean;
+  /** Custom class name */
+  className?: string;
+  /** Custom children or extra actions slot */
+  children?: React.ReactNode;
+}
+
+// ── POS Tips & Pool Integration Types ──────────────────────────────────────
+
+export type PayrollTipSourceType = 'POOLED' | 'DIRECT' | 'POOL' | 'TIP_POOL' | string;
+
+export type PayrollTipSettlementStatus =
+  | 'PENDING'
+  | 'SETTLED'
+  | 'DISTRIBUTED'
+  | 'IMPORTED'
+  | 'CANCELLED'
+  | string;
+
+export interface PayrollTipSettlement {
+  id: string | number;
+  collaborator_id?: string | number;
+  collaborator_name?: string;
+  collaborator_role?: string;
+  payroll_run_id?: string | number;
+  payroll_entry_id?: string | number | null;
+  shift_id?: string | number;
+  tip_pool_id?: string | number | null;
+  tip_pool_name?: string;
+  /** Categorizes whether tip originates from a tip pool or direct server tip */
+  tip_source?: PayrollTipSourceType;
+  distribution_type?: 'EQUAL' | 'PERCENTAGE' | 'POINTS' | 'ROLE_BASED' | 'DIRECT' | string;
+  settlement_method?: 'CASH' | 'PAYROLL' | 'BANK_TRANSFER' | string;
+  /** Monetary amount of the settlement or pooled allocation */
+  total_amount?: number | string;
+  pooled_amount?: number | string;
+  direct_amount?: number | string;
+  distributed_amount?: number | string;
+  amount?: number | string;
+  status?: PayrollTipSettlementStatus;
+  settled_at?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  deleted_at?: string | null;
+  notes?: string | null;
+  [key: string]: unknown;
+}
+
+export interface PayrollTipsMetrics {
+  totalTipsPooled: number;
+  totalTipsDistributed: number;
+  pendingSettlementsAmount: number;
+  pendingSettlementsCount: number;
+  directTipsTotal?: number;
+  pooledRecordsCount?: number;
+  distributedRecordsCount?: number;
+  totalRecordsCount?: number;
+  lastImportedAt?: string | null;
+}
+
+export interface PayrollTipsHeaderProps {
+  /** Tip settlement / distribution records to derive KPI counters from */
+  tipSettlements?: PayrollTipSettlement[];
+  /** Alias for tipSettlements */
+  settlements?: PayrollTipSettlement[];
+  /** Alias for tipSettlements */
+  tips?: PayrollTipSettlement[];
+  /** Alias for tipSettlements */
+  dataset?: PayrollTipSettlement[];
+  /** Optional pre-computed metrics override */
+  metrics?: Partial<PayrollTipsMetrics>;
+  /** Optional active payroll run ID */
+  payrollRunId?: string | number;
+  /** Optional active payroll cycle display label (e.g. "Nov 16 – Nov 30, 2026") */
+  payrollCycleLabel?: string;
+  /** Optional period start date for display */
+  periodStart?: string;
+  /** Optional period end date for display */
+  periodEnd?: string;
+  /** Primary title (defaults to 'POS TIPS & POOL INTEGRATION HUB') */
+  title?: string;
+  /** Subtitle description */
+  description?: string;
+  /** Primary action handler for [ IMPORT TIP SETTLEMENTS ] */
+  onImportTipSettlements?: () => Promise<unknown> | unknown;
+  /** Alias for onImportTipSettlements */
+  onImport?: () => Promise<unknown> | unknown;
+  /** Callback fired after tip settlements import completes */
+  onImportComplete?: (metrics: PayrollTipsMetrics, importedRecords?: PayrollTipSettlement[]) => void;
+  /** Optional navigation handler for breadcrumbs */
+  onNavigate?: (destination: string) => void;
+  /** Loading state */
+  isLoading?: boolean;
+  /** External import in progress state */
+  isImporting?: boolean;
+  /** Timestamp or label indicating when last import occurred */
+  lastImportedAt?: string | Date | null;
+  /** Currency code (default 'USD') */
+  currency?: string;
+  /** Custom class name */
+  className?: string;
+  /** Optional custom children or toolbar controls */
+  children?: React.ReactNode;
+}
+
+export type TipAllocationMappingStatus = 'CONFIRMED' | 'PENDING';
+
+export interface CollaboratorTipAllocation {
+  /** Stable key identifying this collaborator aggregate (collaborator_id or fallback name/id) */
+  collaboratorKey: string;
+  collaborator_id?: string | number;
+  collaborator_name: string;
+  collaborator_role?: string;
+  /** Sum of pooled tips allocated to this collaborator in the active period (2-decimal precision) */
+  pooledTipsAmount: number;
+  /** Sum of direct tips allocated to this collaborator in the active period (2-decimal precision) */
+  directTipsAmount: number;
+  /** Total tip distribution amount (pooled + direct, 2-decimal precision) */
+  totalTipsAmount: number;
+  /** Portion already settled in POS */
+  settledAmount: number;
+  /** Portion still pending settlement */
+  pendingAmount: number;
+  /** Number of underlying POS tip settlement records aggregated */
+  settlementsCount: number;
+  /** Distinct tip pool names contributing to this collaborator's distribution */
+  tipPoolNames: string[];
+  /** Linked PayrollEntry ID if mapped */
+  payrollEntryId?: string | number | null;
+  /** Current PayrollEntry.tips_amount prior to or after confirmation */
+  currentPayrollEntryTips: number;
+  /** Difference between totalTipsAmount and currentPayrollEntryTips */
+  variance: number;
+  /** Confirmation / mapping state into PayrollEntry.tips_amount */
+  mappingStatus: TipAllocationMappingStatus;
+  /** Underlying POS tip settlement records aggregated into this row */
+  settlements: PayrollTipSettlement[];
+  /** Timestamp when confirmed into PayrollEntry */
+  confirmedAt?: string | null;
+}
+
+export interface PayrollTipsGridProps {
+  /** Optional active payroll run ID for API hydration */
+  payrollRunId?: string | number;
+  /** Optional active payroll period start (YYYY-MM-DD) for filtering settlements */
+  periodStart?: string;
+  /** Optional active payroll period end (YYYY-MM-DD) for filtering settlements */
+  periodEnd?: string;
+  /** POS tip settlement records to aggregate by collaborator */
+  tipSettlements?: PayrollTipSettlement[];
+  /** Alias for tipSettlements */
+  settlements?: PayrollTipSettlement[];
+  /** Alias for tipSettlements */
+  tips?: PayrollTipSettlement[];
+  /** Alias for tipSettlements */
+  dataset?: PayrollTipSettlement[];
+  /** Payroll entries for the active cycle used to map & auto-update PayrollEntry.tips_amount */
+  payrollEntries?: PayrollEntry[];
+  /** Alias for payrollEntries */
+  entries?: PayrollEntry[];
+  /** Controlled search query */
+  searchQuery?: string;
+  /** Controlled status filter ('ALL' | 'CONFIRMED' | 'PENDING') */
+  statusFilter?: 'ALL' | TipAllocationMappingStatus | string;
+  /** Callback when search query changes */
+  onSearchChange?: (query: string) => void;
+  /** Callback when status filter changes */
+  onStatusFilterChange?: (status: 'ALL' | TipAllocationMappingStatus | string) => void;
+  /** Callback when a collaborator allocation row is selected */
+  onSelectAllocation?: (allocation: CollaboratorTipAllocation) => void;
+  /** Callback fired when a collaborator's tip allocation is confirmed and mapped to PayrollEntry.tips_amount */
+  onConfirmTipAllocation?: (
+    updatedEntry: PayrollEntry,
+    allocation: CollaboratorTipAllocation,
+  ) => Promise<void> | void;
+  /** Callback fired when PayrollEntry list is updated with new tips_amount values */
+  onPayrollEntriesChange?: (updatedEntries: PayrollEntry[]) => void;
+  /** Alias for onPayrollEntriesChange */
+  onEntriesChange?: (updatedEntries: PayrollEntry[]) => void;
+  /** Callback fired when underlying tip settlements change */
+  onTipSettlementsChange?: (updatedSettlements: PayrollTipSettlement[]) => void;
+  /** Callback to trigger refresh */
+  onRefresh?: () => void;
+  /** Loading state override */
+  isLoading?: boolean;
+  /** Currency code (default 'USD') */
+  currency?: string;
+  /** Custom class name */
+  className?: string;
+}
+
+export interface PayrollTipsCashMovement {
+  id: string | number;
+  cash_drawer_id?: string | number;
+  tip_id?: string | number;
+  movement_type?: 'IN' | 'OUT' | string;
+  amount: number | string;
+  notes?: string | null;
+  created_at?: string;
+  [key: string]: unknown;
+}
+
+export interface TipCashDrawerReconciliationResult {
+  reconciled: boolean;
+  totalCashTipsSettled: number;
+  totalCashDrawerTipOut: number;
+  totalPayrollTips: number;
+  discrepancyAmount: number;
+  discrepancies: string[];
+  checkedSettlementsCount: number;
+  checkedMovementsCount: number;
+}
+
+export interface PayrollTipsQuickLaunchProps {
+  /** POS tip settlements to synchronize, reconcile, and report */
+  tipSettlements?: PayrollTipSettlement[];
+  /** Alias for tipSettlements */
+  settlements?: PayrollTipSettlement[];
+  /** Alias for tipSettlements */
+  tips?: PayrollTipSettlement[];
+  /** Alias for tipSettlements */
+  dataset?: PayrollTipSettlement[];
+  /** Active payroll entries whose tips_amount will be updated upon sync */
+  payrollEntries?: PayrollEntry[];
+  /** Alias for payrollEntries */
+  entries?: PayrollEntry[];
+  /** Optional cash drawer tip movements used for cash drawer reconciliation */
+  cashTipMovements?: PayrollTipsCashMovement[];
+  /** Optional selected tip settlement IDs */
+  selectedRowIds?: (string | number)[];
+  /** Optional selected collaborator keys */
+  selectedCollaboratorKeys?: string[];
+  /** Optional active payroll run ID */
+  payrollRunId?: string | number;
+  /** Optional active payroll period start (YYYY-MM-DD) */
+  periodStart?: string;
+  /** Optional active payroll period end (YYYY-MM-DD) */
+  periodEnd?: string;
+  /** Callback when [ SYNC TIPS TO PAYROLL ENTRIES ] completes */
+  onSyncTipsToPayrollEntries?: (
+    updatedEntries: PayrollEntry[],
+    updatedSettlements: PayrollTipSettlement[],
+    syncedCollaboratorsCount: number,
+  ) => Promise<void> | void;
+  /** Callback when PayrollEntry records change */
+  onPayrollEntriesChange?: (updatedEntries: PayrollEntry[]) => void;
+  /** Alias for onPayrollEntriesChange */
+  onEntriesChange?: (updatedEntries: PayrollEntry[]) => void;
+  /** Callback when tip settlements change */
+  onTipSettlementsChange?: (updatedSettlements: PayrollTipSettlement[]) => void;
+  /** Callback when [ RECONCILE WITH CASH DRAWERS ] completes */
+  onReconcileWithCashDrawers?: (
+    result: TipCashDrawerReconciliationResult,
+  ) => Promise<void> | void;
+  /** Callback when [ TIP REPORT ] exports CSV content */
+  onTipReport?: (csvContent: string) => void;
+  /** Loading / busy state override */
+  isLoading?: boolean;
+  /** Custom export filename */
+  exportFilename?: string;
+  /** Currency code (default 'USD') */
+  currency?: string;
+  /** Whether the quick launch bar remains persistent above footer (default true) */
+  isPersistent?: boolean;
+  /** Custom class name */
+  className?: string;
+  /** Custom children or extra actions slot */
+  children?: React.ReactNode;
+}
+
+
 
 
