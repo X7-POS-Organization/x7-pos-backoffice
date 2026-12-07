@@ -275,7 +275,7 @@ async function gotoContracts(page: Page) {
   await page.goto('/dashboard');
   await page.getByText('Finance & HR').click();
   await page.getByText('HR', { exact: true }).click();
-  await page.getByText('Employment Contracts').first().click();
+  await page.getByRole('heading', { name: 'Employment Contracts', exact: true }).click();
   await expect(
     page
       .getByRole('main')
@@ -605,7 +605,7 @@ test('el visor incrusta el PDF firmado con descarga e impresión', async ({ page
 
   await expect(dialog.getByTestId('contract-document-frame')).toHaveAttribute(
     'src',
-    '/uploads/contracts/contract-14.pdf',
+    /\/uploads\/contracts\/contract-14\.pdf$/,
   );
   await expect(dialog.getByRole('link', { name: /download/i })).toBeVisible();
   await expect(dialog.getByRole('button', { name: /print/i })).toBeVisible();

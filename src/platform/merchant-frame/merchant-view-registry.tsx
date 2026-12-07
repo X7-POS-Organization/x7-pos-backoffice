@@ -125,6 +125,8 @@ import { MarketingCampaignsView } from '@/components/MerchantFrame/views/growth/
 import { MarketingAutomationActionsView } from '@/components/MerchantFrame/views/growth/marketing/MarketingAutomationActionsView';
 import { MarketingAutomationsView } from '@/components/MerchantFrame/views/growth/marketing/MarketingAutomationsView';
 import { MarketingCampaignAudienceView } from '@/components/MerchantFrame/views/growth/marketing/MarketingCampaignAudienceView';
+import { LoyaltyCustomersView } from '@/components/MerchantFrame/views/growth/loyalty/LoyaltyCustomersView';
+import { LoyaltyCouponsView } from '@/components/MerchantFrame/views/growth/loyalty/LoyaltyCouponsView';
 import { TimeEntriesView as HrTimeEntriesView } from '@/modules/finance-hr/hr/views/TimeEntriesView';
 import { ContractsView } from '@/modules/finance-hr/hr/views/ContractsView';
 import { ReservationsView } from '@/modules/restaurant-operations/reservations/views/ReservationsView';
@@ -636,6 +638,14 @@ view('kitchen-order-items', (ctx) => <KitchenOrderItemsView onNavigate={ctx.onNa
 view('kitchen-event-log', (ctx) => <KitchenEventLogView onNavigate={ctx.onNavigate} />);
 view(['kitchen-analytics', 'kitchen-performance'], (ctx) => (
   <KitchenAnalyticsView onNavigate={ctx.onNavigate} />
+));
+
+// ---- Growth / Loyalty (Sprint 32) ----
+view(['loyalty-customers', '/growth/loyalty/customers', '/app/loyalty-system/loyalty-customers'], (ctx) => (
+  <LoyaltyCustomersView onNavigate={ctx.onNavigate} />
+));
+view(['loyalty-coupons', 'coupons', '/growth/loyalty/coupons', '/app/loyalty-system/loyalty-coupons'], (ctx) => (
+  <LoyaltyCouponsView onNavigate={ctx.onNavigate} />
 ));
 
 /** Pestañas con vista propia (para tests y para saber si una pestaña está implementada). */

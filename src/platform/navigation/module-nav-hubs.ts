@@ -438,8 +438,8 @@ export const MODULE_NAV_HUBS: ModuleNavHub[] = [
     icon: 'card_membership',
     description: 'Customer loyalty rewards, membership tiers, point balances, promotional coupons, and engagement incentives.',
     items: [
-      { featureId: 'loyalty-customers', label: 'Loyalty Customer Accounts', icon: 'loyalty', live: false, description: 'Manage registered loyalty members, accumulated reward balances, contact details, and customer engagement history.' },
-      { featureId: 'loyalty-coupons', label: 'Loyalty Promotional Coupons', icon: 'confirmation_number', live: false, description: 'Create and issue promotional coupons, percentage discounts, minimum spend thresholds, and redemption expiry rules.' },
+      { featureId: 'loyalty-customers', label: 'Loyalty Customer Accounts', icon: 'loyalty', live: true, description: 'Manage registered loyalty members, accumulated reward balances, contact details, and customer engagement history.' },
+      { featureId: 'loyalty-coupons', label: 'Loyalty Promotional Coupons', icon: 'confirmation_number', live: true, description: 'Create and issue promotional coupons, percentage discounts, minimum spend thresholds, and redemption expiry rules.' },
       { featureId: 'loyalty-point-transactions', label: 'Loyalty Points Ledger', icon: 'toll', live: false, description: 'Audit granular points earned from checkout purchases, manual point adjustments, expiry logs, and redemption transactions.' },
       { featureId: 'loyalty-programs', label: 'Loyalty Program Rules', icon: 'card_membership', live: false, description: 'Configure loyalty point accumulation policies, spend-to-point ratios, bonus campaigns, and partner program rules.' },
       { featureId: 'loyalty-rewards', label: 'Redeemable Loyalty Rewards', icon: 'redeem', live: false, description: 'Manage the catalog of redeemable items, free dishes, store merchandise, and point redemption conversion rates.' },

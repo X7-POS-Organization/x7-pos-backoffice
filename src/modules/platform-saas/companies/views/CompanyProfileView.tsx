@@ -203,17 +203,17 @@ export const CompanyProfileView: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <MetricTile
                 label="Total Active Merchant Branches"
-                value={profile.metrics.activeMerchantBranches}
+                value={profile.metrics?.activeMerchantBranches ?? 0}
                 icon="store"
               />
               <MetricTile
                 label="Global Corporate Customers"
-                value={profile.metrics.globalCorporateCustomers}
+                value={profile.metrics?.globalCorporateCustomers ?? 0}
                 icon="groups"
               />
               <MetricTile
                 label="Authorized Master Suppliers"
-                value={profile.metrics.authorizedMasterSuppliers}
+                value={profile.metrics?.authorizedMasterSuppliers ?? 0}
                 icon="local_shipping"
               />
             </div>
