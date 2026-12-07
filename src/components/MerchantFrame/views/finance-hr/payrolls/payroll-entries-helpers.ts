@@ -3332,8 +3332,8 @@ export const computeTaxDetailsFromRules = (
       const rawRate = parseMonetaryValue(rule.rate);
       const taxTypeMode = String(rule.taxType ?? 'percentage').toLowerCase();
 
-      let amount = 0;
-      let percentage = 0;
+      let amount: number;
+      let percentage: number;
 
       if (taxTypeMode === 'fixed') {
         amount = Math.round(Math.max(0, rawRate) * 100) / 100;

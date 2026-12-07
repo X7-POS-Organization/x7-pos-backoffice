@@ -146,8 +146,6 @@ export const PayrollTipsGrid: React.FC<PayrollTipsGridProps> = ({
     }
   }, [
     payrollRunId,
-    periodStart,
-    periodEnd,
     activePropPayrollEntries,
     onTipSettlementsChange,
     onPayrollEntriesChange,

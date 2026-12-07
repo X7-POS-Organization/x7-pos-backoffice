@@ -195,14 +195,14 @@ export const TimeClockKioskView: React.FC<TimeClockKioskViewProps> = ({
     }
 
     if (res.account) {
-      let state: CollaboratorPunchState = 'OFF_DUTY';
+      let state: CollaboratorPunchState;
       try {
         state = await getCollaboratorPunchState(res.account.collaboratorId);
       } catch {
         state = 'OFF_DUTY';
       }
 
-      let evalRes: ShiftEvaluationResult | null = null;
+      let evalRes: ShiftEvaluationResult | null;
       try {
         evalRes = await evaluateScheduledShift(res.account.collaboratorId);
       } catch {

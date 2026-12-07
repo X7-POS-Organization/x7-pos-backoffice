@@ -6,7 +6,8 @@ import * as httpModule from '@/shared/api/http';
 
 vi.mock('@/shared/api/http', () => ({
   apiRequest: vi.fn(),
-  unwrapList: (res: any) => (Array.isArray(res) ? res : res?.data ?? []),
+  unwrapList: (res: unknown) =>
+    Array.isArray(res) ? res : (res as { data?: unknown[] } | null)?.data ?? [],
 }));
 
 const SAMPLE_PAYROLL_RUNS: PayrollRun[] = [
@@ -331,7 +332,7 @@ describe('PayrollRunsGrid', () => {
     it('fetches payroll runs from API when runs prop is omitted', async () => {
       vi.mocked(httpModule.apiRequest).mockResolvedValueOnce({
         data: SAMPLE_PAYROLL_RUNS,
-      } as any);
+      });
 
       render(<PayrollRunsGrid companyId="COMP-10" />);
 
