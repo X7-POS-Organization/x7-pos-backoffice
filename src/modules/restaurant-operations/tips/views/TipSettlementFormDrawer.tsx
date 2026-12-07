@@ -1,10 +1,28 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type {
   SettlementMethod,
   CreateTipSettlementDto,
 } from '@/modules/restaurant-operations/tips/types/tip-settlements';
 import { SETTLEMENT_METHODS } from '@/modules/restaurant-operations/tips/types/tip-settlements';
+import { apiRequest, unwrapList, type MaybeEnvelopedList } from '@/shared/api/http';
+import { getStoredUser } from '@/platform/auth/lib/auth-storage';
+
+interface CollaboratorOption {
+  id: number | string;
+  name?: string;
+  first_name?: string;
+  last_name?: string;
+  role?: string;
+}
+
+interface ShiftOption {
+  id: number | string;
+  role?: string;
+  startTime?: string;
+  start_time?: string;
+  date?: string;
+}
 
 export interface TipSettlementFormDrawerProps {
   isOpen: boolean;
@@ -21,14 +39,64 @@ export const TipSettlementFormDrawer: React.FC<TipSettlementFormDrawerProps> = (
   companyId = 'cmp-01',
   merchantId = 'mch-01',
 }) => {
-  const [collaboratorId, setCollaboratorId] = useState<string>('101');
-  const [shiftId, setShiftId] = useState<string>('401');
+  const [collaborators, setCollaborators] = useState<CollaboratorOption[]>([]);
+  const [shifts, setShifts] = useState<ShiftOption[]>([]);
+  const [collaboratorId, setCollaboratorId] = useState<string>('');
+  const [shiftId, setShiftId] = useState<string>('');
   const [orderId, setOrderId] = useState<string>('');
   const [totalAmount, setTotalAmount] = useState<string>('150.00');
-  const [settlementMethod, setSettlementMethod] = useState<SettlementMethod>('CASH');
+  const [settlementMethod, setSettlementMethod] = useState<SettlementMethod>('PAYROLL');
   const [notes, setNotes] = useState<string>('');
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setError(null);
+
+    const loadOptions = async () => {
+      try {
+        const [collabsRes, shiftsRes] = await Promise.allSettled([
+          apiRequest<MaybeEnvelopedList<CollaboratorOption>>(
+            '/collaborators?limit=100',
+            { method: 'GET' },
+            'Failed to load collaborators',
+          ),
+          apiRequest<MaybeEnvelopedList<ShiftOption>>(
+            '/shifts?limit=100',
+            { method: 'GET' },
+            'Failed to load shifts',
+          ).catch(() =>
+            apiRequest<MaybeEnvelopedList<ShiftOption>>(
+              '/shifts',
+              { method: 'GET' },
+              'Failed to load shifts',
+            ),
+          ),
+        ]);
+
+        if (collabsRes.status === 'fulfilled') {
+          const list = unwrapList(collabsRes.value);
+          setCollaborators(list);
+          if (list.length > 0) {
+            setCollaboratorId((prev) => prev || String(list[0].id));
+          }
+        }
+
+        if (shiftsRes.status === 'fulfilled') {
+          const list = unwrapList(shiftsRes.value);
+          setShifts(list);
+          if (list.length > 0) {
+            setShiftId((prev) => prev || String(list[0].id));
+          }
+        }
+      } catch {
+        // Fallback to manual numeric inputs if options fail to load
+      }
+    };
+
+    void loadOptions();
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -42,28 +110,32 @@ export const TipSettlementFormDrawer: React.FC<TipSettlementFormDrawerProps> = (
       return;
     }
 
-    if (!collaboratorId) {
-      setError('Please select or specify a collaborator.');
+    const parsedCollaboratorId = Number(collaboratorId);
+    if (!Number.isInteger(parsedCollaboratorId) || parsedCollaboratorId <= 0) {
+      setError('Please select or enter a valid Collaborator ID.');
       return;
     }
 
-    if (!shiftId) {
-      setError('Please specify a work shift ID.');
+    const parsedShiftId = Number(shiftId);
+    if (!Number.isInteger(parsedShiftId) || parsedShiftId <= 0) {
+      setError('Please select or enter a valid Work Shift ID.');
       return;
     }
+
+    const storedUser = getStoredUser();
 
     setSubmitting(true);
     try {
       await onSubmit({
         company_id: companyId,
         merchant_id: merchantId,
-        collaborator_id: collaboratorId,
-        shift_id: shiftId,
+        collaborator_id: parsedCollaboratorId,
+        shift_id: parsedShiftId,
         order_id: orderId ? parseInt(orderId, 10) : null,
         total_amount: amountNum,
         settlement_method: settlementMethod,
-        status: 'SETTLED',
-        settled_by: 88,
+        status: 'PENDING',
+        settled_by: storedUser?.id ?? 1,
         settled_at: new Date().toISOString(),
         notes: notes.trim() || 'Direct settlement created via workspace drawer',
       });
@@ -119,18 +191,34 @@ export const TipSettlementFormDrawer: React.FC<TipSettlementFormDrawerProps> = (
             <label className="block text-xs font-bold text-[#1c1b1f] uppercase tracking-wider mb-1.5">
               Collaborator Staff Member *
             </label>
-            <select
-              value={collaboratorId}
-              onChange={(e) => setCollaboratorId(e.target.value)}
-              required
-              className="w-full h-11 px-3.5 bg-[#fbf9f5] border border-[#e8e2d8] rounded-xl text-sm font-semibold text-[#1c1b1f] focus:outline-none focus:border-[#ae001a] transition-colors"
-            >
-              <option value="101">Sofia Rodriguez (#CLB-101 - Waiter)</option>
-              <option value="102">Mateo Hernandez (#CLB-102 - Bartender)</option>
-              <option value="103">Valeria Gomez (#CLB-103 - Server)</option>
-              <option value="104">Carlos Mendoza (#CLB-104 - Busser)</option>
-              <option value="105">Ana Torres (#CLB-105 - Kitchen)</option>
-            </select>
+            {collaborators.length > 0 ? (
+              <select
+                value={collaboratorId}
+                onChange={(e) => setCollaboratorId(e.target.value)}
+                required
+                className="w-full h-11 px-3.5 bg-[#fbf9f5] border border-[#e8e2d8] rounded-xl text-sm font-semibold text-[#1c1b1f] focus:outline-none focus:border-[#ae001a] transition-colors"
+              >
+                {collaborators.map((c) => {
+                  const displayName =
+                    c.name || `${c.first_name ?? ''} ${c.last_name ?? ''}`.trim() || `Collaborator #${c.id}`;
+                  return (
+                    <option key={c.id} value={String(c.id)}>
+                      {displayName} (#CLB-{c.id}{c.role ? ` - ${c.role}` : ''})
+                    </option>
+                  );
+                })}
+              </select>
+            ) : (
+              <input
+                type="number"
+                min={1}
+                value={collaboratorId}
+                onChange={(e) => setCollaboratorId(e.target.value)}
+                placeholder="Enter Collaborator ID (e.g. 1)"
+                required
+                className="w-full h-11 px-3.5 bg-[#fbf9f5] border border-[#e8e2d8] rounded-xl text-sm font-mono font-semibold text-[#1c1b1f] focus:outline-none focus:border-[#ae001a] transition-colors"
+              />
+            )}
           </div>
 
           {/* Shift ID */}
@@ -138,14 +226,34 @@ export const TipSettlementFormDrawer: React.FC<TipSettlementFormDrawerProps> = (
             <label className="block text-xs font-bold text-[#1c1b1f] uppercase tracking-wider mb-1.5">
               Work Shift Reference (#SFT-ID) *
             </label>
-            <input
-              type="text"
-              value={shiftId}
-              onChange={(e) => setShiftId(e.target.value)}
-              placeholder="e.g. 401"
-              required
-              className="w-full h-11 px-3.5 bg-[#fbf9f5] border border-[#e8e2d8] rounded-xl text-sm font-mono font-semibold text-[#1c1b1f] focus:outline-none focus:border-[#ae001a] transition-colors"
-            />
+            {shifts.length > 0 ? (
+              <select
+                value={shiftId}
+                onChange={(e) => setShiftId(e.target.value)}
+                required
+                className="w-full h-11 px-3.5 bg-[#fbf9f5] border border-[#e8e2d8] rounded-xl text-sm font-semibold text-[#1c1b1f] focus:outline-none focus:border-[#ae001a] transition-colors"
+              >
+                {shifts.map((s) => {
+                  const when = s.startTime || s.start_time || s.date || '';
+                  const formattedWhen = when ? String(when).slice(0, 16).replace('T', ' ') : '';
+                  return (
+                    <option key={s.id} value={String(s.id)}>
+                      Shift #{s.id}{s.role ? ` (${s.role})` : ''}{formattedWhen ? ` — ${formattedWhen}` : ''}
+                    </option>
+                  );
+                })}
+              </select>
+            ) : (
+              <input
+                type="number"
+                min={1}
+                value={shiftId}
+                onChange={(e) => setShiftId(e.target.value)}
+                placeholder="Enter Shift ID (e.g. 1)"
+                required
+                className="w-full h-11 px-3.5 bg-[#fbf9f5] border border-[#e8e2d8] rounded-xl text-sm font-mono font-semibold text-[#1c1b1f] focus:outline-none focus:border-[#ae001a] transition-colors"
+              />
+            )}
           </div>
 
           {/* Settlement Method */}

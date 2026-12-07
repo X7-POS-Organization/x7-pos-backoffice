@@ -952,8 +952,8 @@ export const ShiftAssignmentView: React.FC<ShiftAssignmentViewProps> = ({
     try {
       const data = await fetchShiftSwapRequests();
       setSwapRequests(data);
-    } catch (err) {
-      console.error('Failed to load shift swap requests', err);
+    } catch {
+      setSwapRequests([]);
     }
   };
 
