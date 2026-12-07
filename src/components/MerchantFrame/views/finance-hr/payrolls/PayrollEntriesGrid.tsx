@@ -17,6 +17,7 @@ export const PayrollEntriesGrid: React.FC<PayrollEntriesGridProps> = ({
   payrollRunId,
   entries: propEntries,
   searchQuery = '',
+  selectedRowIds = [],
   onSelectEntry,
   onEditEntry,
   onDeleteEntry,
@@ -100,12 +101,29 @@ export const PayrollEntriesGrid: React.FC<PayrollEntriesGridProps> = ({
     return dataset;
   }, [includeDeleted, internalEntries, searchQuery]);
 
-  // Row Inspection Handler
+  // Row Selection Handler (selects without opening detail inspector)
   const handleRowClick = (entry: PayrollEntry) => {
-    setInspectorEntry(entry);
-    setIsInspectorOpen(true);
     onSelectEntry?.(entry);
   };
+
+  // Explicit Eye-Button Inspection Handler
+  const handleInspectEntry = (entry: PayrollEntry, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setInspectorEntry(entry);
+    setIsInspectorOpen(true);
+  };
+
+  // Close inspector on Escape
+  useEffect(() => {
+    if (!isInspectorOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        handleCloseInspector();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isInspectorOpen]);
 
   const handleCloseInspector = () => {
     setIsInspectorOpen(false);
@@ -345,20 +363,35 @@ export const PayrollEntriesGrid: React.FC<PayrollEntriesGridProps> = ({
                 const taxValue = parseMonetaryValue(entry.tax_total);
                 const netValue = parseMonetaryValue(entry.net_total);
 
+                const isSelected = selectedRowIds.some((id) => String(id) === String(entry.id));
+
                 return (
                   <tr
                     key={entry.id}
                     data-testid={`payroll-entry-row-${entry.id}`}
+                    data-selected={isSelected ? 'true' : 'false'}
                     onClick={() => handleRowClick(entry)}
                     className={`group transition-colors duration-150 cursor-pointer ${
                       softDeleted
                         ? 'bg-zinc-50 opacity-60 hover:opacity-100'
+                        : isSelected
+                        ? 'bg-red-50/50 hover:bg-red-50/70'
+                        : inspectorEntry?.id === entry.id
+                        ? 'bg-[#f7f2eb]'
                         : 'hover:bg-[#fcfaf7]'
-                    } ${inspectorEntry?.id === entry.id ? 'bg-[#f7f2eb]' : ''}`}
+                    }`}
                   >
-                    {/* Employee Collaborator */}
+                    {/* Employee Collaborator & Selection Indicator */}
                     <td className="px-4 py-3.5">
                       <div className="flex items-center gap-2.5">
+                        <span
+                          className={`material-symbols-outlined text-base shrink-0 transition-colors ${
+                            isSelected ? 'text-[#ae001a]' : 'text-zinc-300 group-hover:text-zinc-500'
+                          }`}
+                          aria-hidden="true"
+                        >
+                          {isSelected ? 'check_box' : 'check_box_outline_blank'}
+                        </span>
                         <div className="w-7 h-7 rounded-full bg-[#1d1c17] text-white flex items-center justify-center text-[10px] font-black shrink-0">
                           <span
                             className="material-symbols-outlined text-sm font-normal"
@@ -504,7 +537,7 @@ export const PayrollEntriesGrid: React.FC<PayrollEntriesGridProps> = ({
                         {/* View / Inspect Row */}
                         <button
                           type="button"
-                          onClick={() => handleRowClick(entry)}
+                          onClick={(e) => handleInspectEntry(entry, e)}
                           data-testid={`inspect-entry-btn-${entry.id}`}
                           aria-label={`Inspect payroll entry ${entry.id}`}
                           className="p-1 rounded text-zinc-600 hover:text-[#ae001a] hover:bg-zinc-100 transition-colors cursor-pointer"
@@ -563,12 +596,18 @@ export const PayrollEntriesGrid: React.FC<PayrollEntriesGridProps> = ({
 
       {/* ── Slide-Out Row Detail Inspector ─────────────────────────────────── */}
       {isInspectorOpen && inspectorEntry && (
-        <aside
-          role="dialog"
-          aria-label="Payroll Entry Line Item Inspector"
-          data-testid="payroll-entry-inspector"
-          className="fixed inset-y-0 right-0 z-50 w-full max-w-md bg-white border-l border-[#e8e2d8] shadow-2xl flex flex-col justify-between overflow-y-auto animate-in slide-in-from-right duration-200"
-        >
+        <>
+          <div
+            aria-hidden="true"
+            onClick={handleCloseInspector}
+            className="fixed inset-0 top-16 z-[65] bg-black/30 backdrop-blur-[1px]"
+          />
+          <aside
+            role="dialog"
+            aria-label="Payroll Entry Line Item Inspector"
+            data-testid="payroll-entry-inspector"
+            className="fixed top-16 bottom-0 right-0 z-[70] w-full max-w-md bg-white border-l border-[#e8e2d8] shadow-2xl flex flex-col justify-between overflow-y-auto animate-in slide-in-from-right duration-200"
+          >
           {/* Header */}
           <div className="p-5 border-b border-[#e8e2d8] flex items-center justify-between bg-[#fcfaf7]">
             <div className="flex items-center gap-2.5">
@@ -774,8 +813,17 @@ export const PayrollEntriesGrid: React.FC<PayrollEntriesGridProps> = ({
                 <span>Soft Delete</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={handleCloseInspector}
+              className="px-3.5 py-2 bg-zinc-100 hover:bg-zinc-200 text-[#1d1c17] font-bold text-xs uppercase tracking-wider rounded-lg border border-[#e8e2d8] transition-colors cursor-pointer"
+            >
+              Close
+            </button>
           </div>
-        </aside>
+          </aside>
+        </>
       )}
     </div>
   );

@@ -2,7 +2,6 @@ import React, { useId, useMemo, useState, useEffect } from 'react';
 import type {
   PayrollTaxDetailHeaderProps,
   PayrollTaxLine,
-  PayrollTaxType,
 } from './types';
 import {
   calculatePayrollTaxMetrics,
@@ -202,7 +201,7 @@ export const PayrollTaxDetailHeader: React.FC<PayrollTaxDetailHeaderProps> = ({
             </div>
           </div>
 
-          {/* Compliance Status Badge or Indicator */}
+          {/* Compliance Status Badge */}
           <div className="flex items-center gap-3 shrink-0 self-start lg:self-center">
             <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg text-xs font-bold tracking-wide">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true" />

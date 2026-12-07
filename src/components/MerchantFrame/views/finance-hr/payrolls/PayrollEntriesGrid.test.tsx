@@ -187,43 +187,41 @@ describe('PayrollEntriesGrid Component', () => {
   });
 
   describe('Business Logic: Row Inspector & Soft Delete', () => {
-    it('opens detail inspector when clicking a row', async () => {
+    it('clicking a row selects it without opening the detail inspector', async () => {
       const user = userEvent.setup();
       const handleSelect = vi.fn();
 
       render(
         <PayrollEntriesGrid
           entries={MOCK_ENTRIES}
+          selectedRowIds={[101]}
           onSelectEntry={handleSelect}
         />,
       );
 
-      // Detail inspector is closed initially
+      const row = screen.getByTestId('payroll-entry-row-101');
+      expect(row).toHaveAttribute('data-selected', 'true');
       expect(screen.queryByTestId('payroll-entry-inspector')).not.toBeInTheDocument();
 
-      // Click row for Ana Morales (101)
-      await user.click(screen.getByTestId('payroll-entry-row-101'));
+      await user.click(row);
 
       expect(handleSelect).toHaveBeenCalledWith(MOCK_ENTRIES[0]);
+      expect(screen.queryByTestId('payroll-entry-inspector')).not.toBeInTheDocument();
+    });
 
-      // Inspector drawer opens
+    it('opens detail inspector when clicking the visibility inspect button and closes it cleanly', async () => {
+      const user = userEvent.setup();
+      render(<PayrollEntriesGrid entries={MOCK_ENTRIES} />);
+
+      await user.click(screen.getByTestId('inspect-entry-btn-101'));
       const inspector = screen.getByTestId('payroll-entry-inspector');
       expect(inspector).toBeInTheDocument();
       expect(within(inspector).getByText(/Ana Morales/i)).toBeInTheDocument();
       expect(within(inspector).getByText(/Entry #101/i)).toBeInTheDocument();
       expect(within(inspector).getByTestId('inspector-verification-card')).toBeInTheDocument();
 
-      // Close inspector via close button
       await user.click(screen.getByTestId('close-inspector-btn'));
       expect(screen.queryByTestId('payroll-entry-inspector')).not.toBeInTheDocument();
-    });
-
-    it('opens detail inspector when clicking the visibility inspect button', async () => {
-      const user = userEvent.setup();
-      render(<PayrollEntriesGrid entries={MOCK_ENTRIES} />);
-
-      await user.click(screen.getByTestId('inspect-entry-btn-101'));
-      expect(screen.getByTestId('payroll-entry-inspector')).toBeInTheDocument();
     });
 
     it('soft-deletes a record when clicking the delete button (setting deleted_at !== null)', async () => {

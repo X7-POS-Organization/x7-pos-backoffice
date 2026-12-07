@@ -12,6 +12,7 @@ import {
   normalizeTaxType,
   parseMonetaryValue,
   parseTaxRateValue,
+  persistPayrollTaxDetailDelete,
 } from './payroll-entries-helpers';
 import { apiRequest, unwrapList, type MaybeEnvelopedList } from '@/shared/api/http';
 
@@ -26,8 +27,8 @@ export const PayrollTaxDetailGrid: React.FC<PayrollTaxDetailGridProps> = ({
   searchQuery = '',
   selectedTaxType = 'ALL',
   selectedTypeFilter,
+  selectedRowIds = [],
   onSelectTaxDetail,
-  onEditTaxDetail,
   onDeleteTaxDetail,
   onTaxDetailsChange,
   onRefresh,
@@ -68,9 +69,15 @@ export const PayrollTaxDetailGrid: React.FC<PayrollTaxDetailGridProps> = ({
       queryParams.set('limit', '100');
 
       const response = await apiRequest<MaybeEnvelopedList<PayrollTaxDetail>>(
-        `/payroll-taxes?${queryParams.toString()}`,
+        `/payroll-tax-details?${queryParams.toString()}`,
         { method: 'GET' },
         'Failed to retrieve payroll tax withholding records.',
+      ).catch(() =>
+        apiRequest<MaybeEnvelopedList<PayrollTaxDetail>>(
+          '/payroll-tax-details?limit=100',
+          { method: 'GET' },
+          'Failed to retrieve payroll tax withholding records.',
+        ),
       );
       const list = unwrapList(response);
       setInternalTaxes(list);
@@ -180,12 +187,29 @@ export const PayrollTaxDetailGrid: React.FC<PayrollTaxDetailGridProps> = ({
     };
   }, [internalTaxes]);
 
-  // Row Inspection
+  // Row Selection (selects without opening inspector drawer)
   const handleRowClick = (tax: PayrollTaxDetail) => {
-    setInspectorTax(tax);
-    setIsInspectorOpen(true);
     onSelectTaxDetail?.(tax);
   };
+
+  // Explicit Eye-Button Inspection
+  const handleInspectTax = (tax: PayrollTaxDetail, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setInspectorTax(tax);
+    setIsInspectorOpen(true);
+  };
+
+  // Close inspector on Escape
+  useEffect(() => {
+    if (!isInspectorOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        handleCloseInspector();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isInspectorOpen]);
 
   const handleCloseInspector = () => {
     setIsInspectorOpen(false);
@@ -197,23 +221,40 @@ export const PayrollTaxDetailGrid: React.FC<PayrollTaxDetailGridProps> = ({
     e?.stopPropagation();
     const isDeleted = isPayrollTaxDetailSoftDeleted(tax);
     setDeletingId(tax.id);
+    setError(null);
 
     try {
       if (onDeleteTaxDetail) {
         await onDeleteTaxDetail(tax);
       } else {
-        // Toggle soft-delete locally and notify parent
+        if (payrollRunId !== undefined || payrollEntryId !== undefined) {
+          await persistPayrollTaxDetailDelete(tax.id, isDeleted);
+        }
+
+        // Update soft-delete state locally and notify parent
+        const nextDeletedAt = isDeleted ? null : new Date().toISOString();
         const updated = internalTaxes.map((item) => {
           if (String(item.id) === String(tax.id)) {
             return {
               ...item,
-              deleted_at: isDeleted ? null : new Date().toISOString(),
+              deleted_at: nextDeletedAt,
             };
           }
           return item;
         });
         setInternalTaxes(updated);
         onTaxDetailsChange?.(updated);
+      }
+
+      if (inspectorTax && String(inspectorTax.id) === String(tax.id)) {
+        if (!isDeleted && !includeDeleted) {
+          handleCloseInspector();
+        } else {
+          setInspectorTax({
+            ...inspectorTax,
+            deleted_at: isDeleted ? null : new Date().toISOString(),
+          });
+        }
       }
     } catch (err) {
       setError(
@@ -404,19 +445,35 @@ export const PayrollTaxDetailGrid: React.FC<PayrollTaxDetailGridProps> = ({
               const createdDisplay = tax.created_at
                 ? String(tax.created_at).slice(0, 10)
                 : '—';
+              const isSelected = selectedRowIds.some((id) => String(id) === String(tax.id));
 
               return (
                 <tr
                   key={String(tax.id)}
                   onClick={() => handleRowClick(tax)}
                   data-testid={`tax-row-${tax.id}`}
-                  className={`hover:bg-amber-50/40 cursor-pointer transition-colors duration-150 ${
-                    isDeleted ? 'opacity-60 bg-zinc-50/60 line-through' : ''
+                  data-selected={isSelected ? 'true' : 'false'}
+                  className={`group cursor-pointer transition-colors duration-150 ${
+                    isDeleted
+                      ? 'opacity-60 bg-zinc-50/60 line-through'
+                      : isSelected
+                      ? 'bg-red-50/50 hover:bg-red-50/70'
+                      : 'hover:bg-amber-50/40'
                   }`}
                 >
-                  {/* Tax ID */}
+                  {/* Tax ID & Selection Indicator */}
                   <td className="py-3 px-4 font-mono font-bold text-[#ae001a] whitespace-nowrap">
-                    #{tax.id}
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`material-symbols-outlined text-base transition-colors ${
+                          isSelected ? 'text-[#ae001a]' : 'text-zinc-300 group-hover:text-zinc-500'
+                        }`}
+                        aria-hidden="true"
+                      >
+                        {isSelected ? 'check_box' : 'check_box_outline_blank'}
+                      </span>
+                      <span>#{tax.id}</span>
+                    </div>
                   </td>
 
                   {/* Linked Employee Entry ID */}
@@ -471,7 +528,7 @@ export const PayrollTaxDetailGrid: React.FC<PayrollTaxDetailGridProps> = ({
                       {/* Inspect details button */}
                       <button
                         type="button"
-                        onClick={() => handleRowClick(tax)}
+                        onClick={(e) => handleInspectTax(tax, e)}
                         title="Audit tax withholding details"
                         data-testid={`inspect-tax-btn-${tax.id}`}
                         className="p-1 text-zinc-500 hover:text-[#ae001a] hover:bg-zinc-100 rounded transition-colors cursor-pointer"
@@ -555,13 +612,19 @@ export const PayrollTaxDetailGrid: React.FC<PayrollTaxDetailGridProps> = ({
 
       {/* ── Slide-over Inspector Drawer ─────────────────────────────────── */}
       {isInspectorOpen && inspectorTax && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="inspector-tax-title"
-          data-testid="tax-inspector-drawer"
-          className="fixed inset-y-0 right-0 z-50 w-full sm:w-[420px] bg-white border-l border-[#e8e2d8] shadow-2xl flex flex-col justify-between font-['Poppins',sans-serif] animate-in slide-in-from-right duration-200"
-        >
+        <>
+          <div
+            aria-hidden="true"
+            onClick={handleCloseInspector}
+            className="fixed inset-0 top-16 z-[65] bg-black/30 backdrop-blur-[1px]"
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="inspector-tax-title"
+            data-testid="tax-inspector-drawer"
+            className="fixed top-16 bottom-0 right-0 z-[70] w-full sm:w-[420px] bg-white border-l border-[#e8e2d8] shadow-2xl flex flex-col justify-between font-['Poppins',sans-serif] animate-in slide-in-from-right duration-200"
+          >
           {/* Header */}
           <div className="p-5 border-b border-[#e8e2d8] bg-zinc-50 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
@@ -700,7 +763,8 @@ export const PayrollTaxDetailGrid: React.FC<PayrollTaxDetailGridProps> = ({
               Done
             </button>
           </div>
-        </div>
+          </div>
+        </>
       )}
     </div>
   );

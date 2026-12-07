@@ -207,20 +207,25 @@ describe('PayrollTaxDetailGrid', () => {
     expect(screen.queryByTestId('tax-row-TAX-102')).not.toBeInTheDocument();
   });
 
-  it('opens inspector drawer on row click and allows closing', () => {
+  it('clicking a row selects it without opening the inspector, while the eye button opens and closes it', () => {
     const handleSelect = vi.fn();
     render(
       <PayrollTaxDetailGrid
         taxDetails={SAMPLE_TAX_DETAILS}
+        selectedRowIds={['TAX-101']}
         onSelectTaxDetail={handleSelect}
       />,
     );
 
-    // Click row TAX-101
-    fireEvent.click(screen.getByTestId('tax-row-TAX-101'));
+    // Click row TAX-101: selects without opening inspector
+    const row = screen.getByTestId('tax-row-TAX-101');
+    expect(row).toHaveAttribute('data-selected', 'true');
+    fireEvent.click(row);
     expect(handleSelect).toHaveBeenCalledWith(SAMPLE_TAX_DETAILS[0]);
+    expect(screen.queryByTestId('tax-inspector-drawer')).not.toBeInTheDocument();
 
-    // Inspector drawer opens
+    // Click eye button to open inspector drawer
+    fireEvent.click(screen.getByTestId('inspect-tax-btn-TAX-101'));
     const drawer = screen.getByTestId('tax-inspector-drawer');
     expect(drawer).toBeInTheDocument();
     expect(drawer).toHaveTextContent('Record #TAX-101');
@@ -242,7 +247,7 @@ describe('PayrollTaxDetailGrid', () => {
 
     await waitFor(() => {
       expect(httpModule.apiRequest).toHaveBeenCalledWith(
-        expect.stringContaining('/payroll-taxes?payroll_run_id=RUN-999'),
+        expect.stringContaining('/payroll-tax-details?payroll_run_id=RUN-999'),
         expect.anything(),
         expect.any(String),
       );

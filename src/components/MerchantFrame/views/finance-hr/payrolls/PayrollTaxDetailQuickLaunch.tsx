@@ -24,6 +24,7 @@ export const PayrollTaxDetailQuickLaunch: React.FC<PayrollTaxDetailQuickLaunchPr
   onTaxRulesConfig,
   onTaxDetailsChange,
   isLoading = false,
+  canRecalculateWhenEmpty = false,
   exportFilename,
   className = '',
   isPersistent = true,
@@ -50,7 +51,7 @@ export const PayrollTaxDetailQuickLaunch: React.FC<PayrollTaxDetailQuickLaunchPr
   };
 
   // ── 1. [ RE-CALCULATE TAXES ] Action (Icon: rule) ─────────────────────────
-  const handleRecalculate = () => {
+  const handleRecalculate = async () => {
     setIsProcessing(true);
     try {
       const recalculated = recalculateTaxDetails(
@@ -58,17 +59,26 @@ export const PayrollTaxDetailQuickLaunch: React.FC<PayrollTaxDetailQuickLaunchPr
         hasSelection ? effectiveSelectedIds : undefined,
       );
 
-      onRecalculateTaxes?.(recalculated);
+      const maybePromise = onRecalculateTaxes?.(recalculated);
+      if (maybePromise && typeof (maybePromise as Promise<unknown>).then === 'function') {
+        await maybePromise;
+      }
       onTaxDetailsChange?.(recalculated);
 
-      showFeedback(
-        `Recalculated statutory tax withholdings for ${targetCount} ${
-          targetCount === 1 ? 'record' : 'records'
-        }.`,
-      );
+      if (targetCount > 0) {
+        showFeedback(
+          `Recalculated statutory tax withholdings for ${targetCount} ${
+            targetCount === 1 ? 'record' : 'records'
+          }.`,
+        );
+      } else {
+        showFeedback('Generated statutory tax withholdings from active tax rules.');
+      }
     } catch (err) {
       console.error('Failed to recalculate tax withholdings:', err);
-      showFeedback('Failed to recalculate tax withholdings.');
+      showFeedback(
+        err instanceof Error ? err.message : 'Failed to recalculate tax withholdings.',
+      );
     } finally {
       setIsProcessing(false);
     }
@@ -204,9 +214,9 @@ export const PayrollTaxDetailQuickLaunch: React.FC<PayrollTaxDetailQuickLaunchPr
           <button
             type="button"
             onClick={handleRecalculate}
-            disabled={busy || targetCount === 0}
+            disabled={busy || (targetCount === 0 && !canRecalculateWhenEmpty)}
             data-testid="quick-action-recalculate-taxes"
-            title="Recalculate statutory tax withholdings"
+            title="Generate or recalculate statutory tax withholdings from active Merchant Tax Rules"
             className="group px-3.5 py-2 bg-zinc-800 hover:bg-[#ae001a] disabled:hover:bg-zinc-800 text-white font-bold text-[11px] uppercase tracking-wider rounded-lg border border-zinc-700 hover:border-[#ae001a] transition-all duration-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shadow-xs hover:shadow-md"
           >
             <span
