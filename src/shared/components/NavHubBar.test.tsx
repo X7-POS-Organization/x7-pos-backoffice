@@ -61,3 +61,39 @@ describe('NavHubBar — labels', () => {
     expect(screen.getByRole('button', { name: 'Company Profile' })).toBeInTheDocument();
   });
 });
+
+describe('NavHubBar — opciones que no caben en pantallas estrechas', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  const items = ['one', 'two', 'three', 'four'].map((id) => ({
+    id,
+    label: id.toUpperCase(),
+    keepLabel: true,
+    active: id === 'four',
+    onClick: vi.fn(),
+  }));
+
+  it('centres safely so the first options are never clipped out of the scroll area', () => {
+    render(<NavHubBar items={items} isSidebarCollapsed />);
+    const scroller = screen.getByRole('button', { name: 'ONE' }).parentElement!;
+    expect(scroller).toHaveClass('justify-center-safe', 'overflow-x-auto');
+    expect(scroller).not.toHaveClass('justify-center');
+  });
+
+  it('scrolls the active option into view when it is outside the visible area', () => {
+    const rect = (left: number, width: number) =>
+      ({ left, width, right: left + width, top: 0, bottom: 30, height: 30, x: left, y: 0, toJSON: () => ({}) }) as DOMRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute('aria-current') === 'page') return rect(700, 100); // centro en 750
+      if (this.classList.contains('justify-center-safe')) return rect(100, 400); // centro en 300
+      return rect(0, 0);
+    });
+
+    render(<NavHubBar items={items} isSidebarCollapsed />);
+    const scroller = screen.getByRole('button', { name: 'ONE' }).parentElement!;
+    expect(scroller.scrollLeft).toBe(450);
+  });
+});

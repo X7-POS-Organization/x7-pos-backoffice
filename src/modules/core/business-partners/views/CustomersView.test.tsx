@@ -544,4 +544,42 @@ describe('CustomersView Workspace Data Grid', () => {
       expect(screen.getByText('Global Bistro Concepts')).toBeInTheDocument();
     });
   });
+
+  // Marketing Campaign Audience (Historia 14): el Customer ID del grid enlaza con la ficha del cliente.
+  describe('7. Deep link to a customer profile (initialCustomerId / ?customerId=)', () => {
+    beforeEach(() => {
+      vi.spyOn(customersApi, 'fetchCustomers').mockResolvedValue(MOCK_CUSTOMERS);
+    });
+
+    afterEach(() => {
+      window.history.pushState({}, '', '/');
+    });
+
+    it('opens the details drawer of the customer passed as initialCustomerId', async () => {
+      render(<CustomersView companyId={42} merchantId={7} initialCustomerId={502} />);
+
+      const drawer = await screen.findByRole('dialog', { name: /Customer Profile Details/i });
+      expect(within(drawer).getByText('Distribuidora del Valle')).toBeInTheDocument();
+      expect(within(drawer).getByText(/#CUST-502/)).toBeInTheDocument();
+    });
+
+    it('opens the customer requested in the URL (/customers?customerId=503)', async () => {
+      window.history.pushState({}, '', '/customers?customerId=503');
+      render(<CustomersView companyId={42} merchantId={7} />);
+
+      const drawer = await screen.findByRole('dialog', { name: /Customer Profile Details/i });
+      expect(within(drawer).getByText('Global Bistro Concepts')).toBeInTheDocument();
+    });
+
+    it('warns when the requested customer is not in the directory, and opens nothing without a request', async () => {
+      render(<CustomersView companyId={42} merchantId={7} initialCustomerId={999} />);
+      expect(await screen.findByRole('status')).toHaveTextContent('Customer #999 was not found.');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+      cleanup();
+      render(<CustomersView companyId={42} merchantId={7} />);
+      await screen.findByText('Inversiones Pacifico SpA');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+  });
 });
