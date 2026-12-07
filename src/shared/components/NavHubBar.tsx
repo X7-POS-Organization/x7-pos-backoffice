@@ -11,6 +11,11 @@ export interface NavHubItem {
   active?: boolean;
   /** Muestra `label` tal cual, sin abreviarlo (formatNavHubLabel quita prefijos como COMPANY). */
   keepLabel?: boolean;
+  /**
+   * URL de la pantalla. Con `href` la opción se pinta como enlace `<a>` real (se puede abrir en
+   * otra pestaña o copiar); el clic normal sigue navegando dentro de la SPA con `onClick`.
+   */
+  href?: string;
   onClick: () => void;
 }
 
@@ -130,7 +135,11 @@ const ITEM_ID_SHORTCUTS: Record<string, string> = {
   // Billing & Transactions
   'receipt-items': 'RECEIPT ITEMS',
   'receipt-orders': 'RECEIPTS',
-  'receipt-taxes': 'RECEIPT TAXES',
+  'receipt-taxes': 'RECEIPTS TAXES',
+  'billing-financial-sync': 'LEDGER SYNC',
+  'billing-partner-sync': 'PARTNER LINK',
+  'billing-inventory-sync': 'INVENTORY SYNC',
+  'billing-reports': 'REPORTS',
 
   // Financial Engine
   'journal-entries': 'ENTRIES',
@@ -378,8 +387,12 @@ const SPECIFIC_SHORTCUTS: Record<string, string> = {
   'RECEIPT ITEMS': 'RECEIPT ITEMS',
   'CUSTOMER SALES RECEIPTS': 'RECEIPTS',
   'RECEIPT ORDERS': 'RECEIPTS',
-  'RECEIPT TAX LINE BREAKDOWN': 'RECEIPT TAXES',
-  'RECEIPTS TAXES': 'RECEIPT TAXES',
+  'RECEIPT TAX LINE BREAKDOWN': 'RECEIPTS TAXES',
+  'RECEIPTS TAXES': 'RECEIPTS TAXES',
+  'FINANCIAL LEDGER SYNC': 'LEDGER SYNC',
+  'BUSINESS PARTNERS BILLING LINK': 'PARTNER LINK',
+  'INVENTORY & BILLING STOCK SYNC': 'INVENTORY SYNC',
+  'BILLING REPORTS': 'REPORTS',
 
   // Financial Engine
   'GENERAL JOURNAL ENTRIES': 'ENTRIES',
@@ -501,6 +514,23 @@ export const NavHubBar: React.FC<NavHubBarProps> = ({
   const visibleItems = authorizedItems.length > 0 ? authorizedItems : items;
 
   const handleBack = onBackToDashboard || onBack;
+
+  // Con la barra desplazada en horizontal (pantallas estrechas) la opción activa siempre queda a
+  // la vista: si está fuera del área visible se centra en ella.
+  const itemsScrollerRef = useRef<HTMLDivElement | null>(null);
+  const activeItemId = visibleItems.find(
+    (item) => item.active || (activeModuleId ? item.id === activeModuleId : false),
+  )?.id;
+  useEffect(() => {
+    const scroller = itemsScrollerRef.current;
+    const active = scroller?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!scroller || !active) return;
+    const area = scroller.getBoundingClientRect();
+    const option = active.getBoundingClientRect();
+    if (option.left < area.left || option.right > area.right) {
+      scroller.scrollLeft += option.left + option.width / 2 - (area.left + area.width / 2);
+    }
+  }, [activeItemId, visibleItems.length]);
   // Deferred scroll resets from scrollToPageTop. Cancelled on unmount: a pending
   // timer that fires after the page (or a test's jsdom) is gone throws
   // "document is not defined".
@@ -617,11 +647,66 @@ export const NavHubBar: React.FC<NavHubBarProps> = ({
           ) : null}
         </div>
 
-        {/* Center Slot: Navigation Buttons Array (Spaced & Centered in 1 Single Line) */}
-        <div className="flex items-center justify-center gap-1 sm:gap-1.5 flex-nowrap overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden flex-1 min-w-0 py-0.5">
+        {/* Center Slot: Navigation Buttons Array (Spaced & Centered in 1 Single Line).
+            justify-center-safe: con más opciones de las que caben (pantallas estrechas) se alinea
+            al inicio en vez de recortar las primeras opciones fuera del área desplazable. */}
+        <div
+          ref={itemsScrollerRef}
+          className="flex items-center justify-center-safe gap-1 sm:gap-1.5 flex-nowrap overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden flex-1 min-w-0 py-0.5"
+        >
           {visibleItems.map((item) => {
             const isActive = item.active || (activeModuleId ? item.id === activeModuleId : false);
             const displayLabel = item.keepLabel ? item.label : formatNavHubLabel(item.label, item.id);
+            const className = `px-1.5 lg:px-2 py-1 rounded text-[10px] lg:text-[11px] tracking-tight transition-colors duration-200 flex items-center gap-0.5 sm:gap-1 cursor-pointer font-sans select-none whitespace-nowrap shrink-0 ${
+              isActive
+                ? 'bg-[#ae001a] text-white font-bold shadow-xs'
+                : 'font-semibold text-zinc-300 hover:text-[#ae001a] hover:bg-zinc-800'
+            }`;
+            const content = (
+              <>
+                {item.icon && (
+                  <span className="material-symbols-outlined text-[13px] sm:text-[14px] lg:text-[15px] shrink-0" aria-hidden="true">{item.icon}</span>
+                )}
+                {/* Active option: corporate red fill plus a distinct underline (same cue as the
+                    Quick Launch active anchor), so it does not rely on color alone. */}
+                <span
+                  data-active-indicator={isActive ? 'underline' : undefined}
+                  className={isActive ? 'underline underline-offset-4 decoration-2 decoration-white' : undefined}
+                >
+                  {displayLabel}
+                </span>
+              </>
+            );
+
+            if (item.href) {
+              return (
+                <a
+                  key={item.id}
+                  href={item.href}
+                  onClick={(event) => {
+                    // Ctrl/Cmd/Shift/clic central: el navegador abre la URL en otra pestaña o ventana.
+                    if (
+                      event.defaultPrevented ||
+                      event.button !== 0 ||
+                      event.metaKey ||
+                      event.ctrlKey ||
+                      event.shiftKey ||
+                      event.altKey
+                    ) {
+                      return;
+                    }
+                    event.preventDefault();
+                    scrollToPageTop();
+                    item.onClick();
+                  }}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`${className} no-underline`}
+                >
+                  {content}
+                </a>
+              );
+            }
+
             return (
               <button
                 key={item.id}
@@ -631,16 +716,9 @@ export const NavHubBar: React.FC<NavHubBarProps> = ({
                   item.onClick();
                 }}
                 aria-current={isActive ? 'page' : undefined}
-                className={`px-1.5 lg:px-2 py-1 rounded text-[10px] lg:text-[11px] font-semibold tracking-tight transition-colors duration-200 flex items-center gap-0.5 sm:gap-1 cursor-pointer font-sans select-none whitespace-nowrap shrink-0 ${
-                  isActive
-                    ? 'bg-[#ae001a] text-white shadow-xs'
-                    : 'text-zinc-300 hover:text-[#ae001a] hover:bg-zinc-800'
-                }`}
+                className={className}
               >
-                {item.icon && (
-                  <span className="material-symbols-outlined text-[13px] sm:text-[14px] lg:text-[15px] shrink-0" aria-hidden="true">{item.icon}</span>
-                )}
-                <span>{displayLabel}</span>
+                {content}
               </button>
             );
           })}

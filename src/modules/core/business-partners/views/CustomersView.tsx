@@ -12,6 +12,7 @@ import {
   resolveLoyaltyCount,
   hasRutAssigned,
 } from '../lib/customers';
+import { parseCustomerId, readCustomerDetailsParam } from '../lib/customer-details-link';
 import { BusinessPartnersQuickLinks } from './BusinessPartnersQuickLinks';
 import { SideDrawer } from '@/shared/components/SideDrawer';
 import {
@@ -26,14 +27,29 @@ export interface CustomersViewProps {
   onNavigate?: (view: string) => void;
   companyId?: number | string;
   merchantId?: number | string;
+  /**
+   * Cliente cuya ficha (drawer de detalle) se abre al cargar el listado. Si no llega, se usa el
+   * parámetro `customerId` de la URL (/customers?customerId=42): así enlazan otras pantallas con
+   * la ficha de un cliente (p. ej. el grid de Marketing Campaign Audience).
+   */
+  initialCustomerId?: number | string | null;
 }
 
 export const CustomersView: React.FC<CustomersViewProps> = ({
   onNavigate,
   companyId,
   merchantId,
+  initialCustomerId,
 }) => {
   const topRef = useRef<HTMLDivElement | null>(null);
+
+  // Ficha pedida por enlace directo: se resuelve una sola vez, con el primer listado cargado.
+  const [requestedCustomerId] = useState<number | null>(() =>
+    initialCustomerId !== undefined && initialCustomerId !== null
+      ? parseCustomerId(initialCustomerId)
+      : readCustomerDetailsParam(window.location.search),
+  );
+  const requestedCustomerHandled = useRef(false);
 
   // Auto-scroll to top on view mount
   useEffect(() => {
@@ -135,13 +151,25 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
     try {
       const data = await fetchCustomers(activeCompanyId);
       setCustomers(data);
+      // Enlace directo a la ficha de un cliente (initialCustomerId / ?customerId=): se abre su drawer.
+      if (requestedCustomerId !== null && !requestedCustomerHandled.current) {
+        requestedCustomerHandled.current = true;
+        const requested = data.find((customer) => Number(customer.id) === requestedCustomerId);
+        if (requested) {
+          setSelectedCustomer(requested);
+          setIsDetailDrawerOpen(true);
+        } else {
+          setToast({ message: `Customer #${requestedCustomerId} was not found.`, type: 'error' });
+          setTimeout(() => setToast(null), 3500);
+        }
+      }
     } catch (err: unknown) {
       console.error('Error fetching customers:', err);
       setError('Failed to load enterprise customer records. Please verify backend connection.');
     } finally {
       setIsLoading(false);
     }
-  }, [activeCompanyId]);
+  }, [activeCompanyId, requestedCustomerId]);
 
   useEffect(() => {
     void loadCustomers();

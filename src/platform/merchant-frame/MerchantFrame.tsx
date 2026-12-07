@@ -36,6 +36,12 @@ import type { JournalEntry } from '@/modules/core/financial-engine/types/account
 import type { SupplierPayment } from '@/modules/finance-hr/accounts-payable/types/accounts-payable';
 import { navHubById, navHubForFeature, setAuthorizedFeatures } from '@/platform/navigation/module-nav-hubs';
 import { ModuleNavHubBar } from '@/platform/merchant-frame/layout/ModuleNavHubBar';
+import { MarketingNavHub } from '@/components/MerchantFrame/views/growth/marketing/MarketingNavHub';
+import {
+  MARKETING_APP_ID,
+  MARKETING_CATEGORY,
+  marketingPathForFeature,
+} from '@/components/MerchantFrame/views/growth/marketing/marketing-navigation';
 import { GenericModuleNavHub } from '@/platform/navigation/GenericModuleNavHub';
 import { clearAuthSession, getStoredUser, setPreviewUserRole } from '@/platform/auth/lib/auth-storage';
 import { getNavFromPath, resolveStaffTarget } from '@/platform/merchant-frame/merchant-routes';
@@ -49,6 +55,7 @@ import {
 
 import type { AllocationsContext, MerchantViewContext } from '@/platform/merchant-frame/merchant-view-registry';
 import { FeatureInDevelopmentView } from '@/shared/components/PlaceholderViews';
+import { isPhoneViewport } from '@/platform/merchant-frame/layout/sidebar-viewport';
 import { MerchantHomeDashboard } from '@/modules/platform-saas/client-backoffice/views/dashboard/MerchantHomeDashboard';
 import {
   apiRequest,
@@ -135,8 +142,14 @@ export const MerchantFrame: React.FC = () => {
     setAllocationsContext(null);
     setActiveTab(featureId);
     const saasPath = pathForPlatformSaasTab(featureId);
+    const marketingPath = marketingPathForFeature(featureId);
     if (saasPath) {
       if (location.pathname !== saasPath) navigate(saasPath);
+    } else if (marketingPath) {
+      // Las pantallas del Marketing System conservan su URL propia (/app/marketing-system/...)
+      if (location.pathname !== marketingPath) {
+        navigate(marketingPath, { state: { activeTab: featureId, activeCategory: MARKETING_CATEGORY } });
+      }
     } else if (location.pathname !== '/dashboard') {
       navigate('/dashboard', { state: { activeTab: featureId, activeCategory } });
     }
@@ -650,7 +663,8 @@ export const MerchantFrame: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshTrigger, profile?.role, selectedPreviewUser]);
 
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
+  // En el teléfono el menú arranca oculto: abierto deja la pantalla en una franja estrecha.
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => isPhoneViewport());
 
   const [isReservationOpen, setIsReservationOpen] = useState<boolean>(false);
   const [isVoidOpen, setIsVoidOpen] = useState<boolean>(false);
@@ -1056,6 +1070,8 @@ export const MerchantFrame: React.FC = () => {
                         const handleNavigateTarget = (targetId: string, route?: string) => {
                           setActiveCategory(cat.id);
                           setActiveTab(targetId);
+                          // En el teléfono, elegir una pantalla cierra el menú para mostrarla entera
+                          if (isPhoneViewport()) setIsSidebarCollapsed(true);
                           const saasPath = pathForPlatformSaasTab(targetId);
                           if (route) {
                             navigate(route, { state: { activeTab: targetId, activeCategory: cat.id } });
@@ -1182,11 +1198,16 @@ export const MerchantFrame: React.FC = () => {
           {moduleNavHub ? (
             <>
               <div aria-hidden="true" className="h-16 shrink-0" />
-              <ModuleNavHubBar
-                hub={moduleNavHub}
-                currentFeatureId={activeTab}
-                onNavigate={navigateToFeature}
-              />
+              {moduleNavHub.appId === MARKETING_APP_ID ? (
+                // Marketing System: barra propia con enlaces directos a sus 9 pantallas.
+                <MarketingNavHub activeFeatureId={activeTab} onNavigate={navigateToFeature} />
+              ) : (
+                <ModuleNavHubBar
+                  hub={moduleNavHub}
+                  currentFeatureId={activeTab}
+                  onNavigate={navigateToFeature}
+                />
+              )}
             </>
           ) : isPlatformSaasContextTab(activeTab) ? (
             // Las vistas /platform-saas/... montan su propia barra inferior (SaasNavBar): mismo hueco.
