@@ -60,6 +60,55 @@ async function bootstrap(page: Page, settlements = [PENDING_SETTLEMENT]) {
     (route) => route.fulfill(json({ data: [] })),
   );
 
+  // Navegación dinámica SaaS para exponer Merchant Settlements y Orders Registry.
+  await page.route(
+    (url) => url.pathname === '/api/me/navigation',
+    (route) =>
+      route.fulfill(
+        json({
+          planId: 1,
+          categories: [
+            {
+              id: 1,
+              code: 'platform-saas',
+              name: 'Platform SaaS',
+              icon: 'grid_view',
+              sortOrder: 1,
+              applications: [
+                {
+                  id: 100,
+                  code: 'platform-settlements',
+                  name: 'Settlements & Orders',
+                  icon: 'account_balance_wallet',
+                  sortOrder: 1,
+                  items: [
+                    {
+                      code: 'merchant-settlements',
+                      label: 'Merchant Settlements',
+                      icon: 'payments',
+                      kind: 'screen',
+                      status: 'live',
+                      description: 'Daily cash payouts and merchant settlements.',
+                      sortOrder: 1,
+                    },
+                    {
+                      code: 'orders-registry',
+                      label: 'Orders Registry',
+                      icon: 'receipt_long',
+                      kind: 'screen',
+                      status: 'live',
+                      description: 'Collected merchant orders across the platform.',
+                      sortOrder: 2,
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+  );
+
   // Registro de órdenes.
   await page.route('**/v1/platform/orders', (route) => route.fulfill(json({ data: ORDERS })));
 
@@ -88,8 +137,9 @@ test('platform executes a merchant daily cash payout', async ({ page }) => {
 
   await page.goto('/saas-admin');
 
-  // Navegar al hub de liquidaciones desde el sidebar de plataforma.
-  await page.getByRole('button', { name: 'Merchant Settlements' }).click();
+  // Navegar al hub de liquidaciones desde el sidebar y Command Hub de plataforma.
+  await page.getByText('Settlements & Orders').click();
+  await page.getByRole('heading', { name: 'Merchant Settlements', exact: true }).click();
   await expect(page.getByText('Bella Napoli')).toBeVisible();
 
   // Ejecutar el pago de caja para el merchant.
@@ -112,7 +162,8 @@ test('orders registry lists collected merchant orders', async ({ page }) => {
   await bootstrap(page);
 
   await page.goto('/saas-admin');
-  await page.getByRole('button', { name: 'Orders Registry' }).click();
+  await page.getByText('Settlements & Orders').click();
+  await page.getByRole('heading', { name: 'Orders Registry', exact: true }).click();
 
   await expect(page.getByText('ORD-1001')).toBeVisible();
   await expect(page.getByText(/Bella Napoli · Downtown/)).toBeVisible();
