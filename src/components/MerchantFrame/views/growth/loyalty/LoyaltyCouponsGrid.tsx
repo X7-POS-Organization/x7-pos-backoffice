@@ -22,6 +22,7 @@ import {
 import { SideDrawer } from '@/shared/components/SideDrawer';
 import { AppModal } from '@/shared/components/AppModal';
 import {
+  LoyaltyCouponStatus,
   LoyaltyCouponStatusFilter,
   type LoyaltyCoupon,
   type LoyaltyCouponsGridProps,
@@ -248,24 +249,19 @@ export const LoyaltyCouponsGrid: React.FC<LoyaltyCouponsGridProps> = ({
       if (onDeleteCoupon) {
         await onDeleteCoupon(couponToDeactivate);
       } else {
-        try {
-          await apiRequest<void>(
-            `/v1/loyalty-coupons/${encodeURIComponent(couponToDeactivate.id)}`,
-            { method: 'DELETE' },
-            'Failed to deactivate loyalty coupon.',
-          );
-        } catch {
-          await apiRequest<void>(
-            `/loyalty-coupons/${encodeURIComponent(couponToDeactivate.id)}`,
-            { method: 'DELETE' },
-            'Failed to deactivate loyalty coupon.',
-          );
-        }
+        await apiRequest<unknown>(
+          `/loyalty-coupons/${encodeURIComponent(couponToDeactivate.id)}`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({ status: LoyaltyCouponStatus.CANCELLED }),
+          },
+          'Failed to deactivate loyalty coupon.',
+        );
       }
 
       const updated = internalCoupons.map((item) =>
         item.id === couponToDeactivate.id
-          ? { ...item, is_active: false, isActive: false }
+          ? { ...item, status: LoyaltyCouponStatus.CANCELLED }
           : item,
       );
       setInternalCoupons(updated);
@@ -274,8 +270,7 @@ export const LoyaltyCouponsGrid: React.FC<LoyaltyCouponsGridProps> = ({
       if (inspectedCoupon?.id === couponToDeactivate.id) {
         setInspectedCoupon({
           ...couponToDeactivate,
-          is_active: false,
-          isActive: false,
+          status: LoyaltyCouponStatus.CANCELLED,
         });
       }
 
@@ -480,6 +475,8 @@ export const LoyaltyCouponsGrid: React.FC<LoyaltyCouponsGridProps> = ({
                 const isSelected = (selectedRowIds ?? []).includes(coupon.id);
                 const orderId = getCouponOrderId(coupon);
                 const activeRecord = isCouponActiveRecord(coupon);
+                const canDeactivate =
+                  activeRecord && coupon.status === LoyaltyCouponStatus.ACTIVE;
                 const customerId = getCouponCustomerId(coupon);
 
                 return (
@@ -633,10 +630,10 @@ export const LoyaltyCouponsGrid: React.FC<LoyaltyCouponsGridProps> = ({
 
                           <button
                             type="button"
-                            disabled={!activeRecord}
+                            disabled={!canDeactivate}
                             onClick={(e) => handleOpenDeactivateDialog(e, coupon)}
                             title={
-                              activeRecord
+                              canDeactivate
                                 ? 'Deactivate Coupon'
                                 : 'Coupon Already Inactive'
                             }
@@ -777,7 +774,7 @@ export const LoyaltyCouponsGrid: React.FC<LoyaltyCouponsGridProps> = ({
       {couponToDeactivate && (
         <AppModal
           title="Deactivate Loyalty Coupon"
-          subtitle="Soft-delete confirmation"
+          subtitle="Cancel coupon confirmation"
           size="md"
           onClose={() => !isDeactivating && setCouponToDeactivate(null)}
           closeDisabled={isDeactivating}
@@ -788,11 +785,11 @@ export const LoyaltyCouponsGrid: React.FC<LoyaltyCouponsGridProps> = ({
               <span className="font-mono font-bold">
                 {couponToDeactivate.code}
               </span>
-              ? This sets{' '}
+              ? This sets its status to{' '}
               <code className="text-xs bg-[#f2ede5] px-1.5 py-0.5 rounded font-mono">
-                is_active = false
+                CANCELLED
               </code>{' '}
-              while preserving redemption history.
+              so it can no longer be redeemed while remaining visible in the ledger.
             </p>
 
             {deactivateError && (
