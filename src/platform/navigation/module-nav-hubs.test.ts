@@ -81,15 +81,17 @@ describe('module NavHubBars', () => {
     }
   });
 
-  it('exposes payroll secondary integration hubs (time-sync & tips) when payroll entries/runs are authorized', () => {
+  it('exposes payroll secondary integration hubs (time-sync, tips & disbursements) when payroll entries/runs are authorized', () => {
     setAuthorizedFeatures(['payroll-runs', 'payroll-entries', 'payroll-adjustments', 'payroll-tax-detail']);
     try {
       const payrollsHub = navHubById('payrolls-hub');
       const ids = payrollsHub?.items.map((i) => i.featureId) ?? [];
       expect(ids).toContain('payroll-time-sync');
       expect(ids).toContain('payroll-tips');
+      expect(ids).toContain('payroll-disbursements');
       expect(isFeatureAuthorized('payroll-tips')).toBe(true);
       expect(isFeatureAuthorized('payroll-time-sync')).toBe(true);
+      expect(isFeatureAuthorized('payroll-disbursements')).toBe(true);
     } finally {
       setAuthorizedFeatures(null);
     }

@@ -125,6 +125,7 @@ import { PayrollAdjustmentsView } from '@/components/MerchantFrame/views/finance
 import { PayrollTaxDetailView } from '@/components/MerchantFrame/views/finance-hr/payrolls/PayrollTaxDetailView';
 import { PayrollTimeSyncView } from '@/components/MerchantFrame/views/finance-hr/payrolls/PayrollTimeSyncView';
 import { PayrollTipsView } from '@/components/MerchantFrame/views/finance-hr/payrolls/PayrollTipsView';
+import { PayrollDisbursementsView } from '@/components/MerchantFrame/views/finance-hr/payrolls/PayrollDisbursementsView';
 import { MarketingCampaignsView } from '@/components/MerchantFrame/views/growth/marketing/MarketingCampaignsView';
 import { MarketingAutomationActionsView } from '@/components/MerchantFrame/views/growth/marketing/MarketingAutomationActionsView';
 import { MarketingAutomationsView } from '@/components/MerchantFrame/views/growth/marketing/MarketingAutomationsView';
@@ -643,6 +644,19 @@ view([
   '/finance-hr/payrolls/tax',
 ], (ctx) => (
   <PayrollTaxDetailView onNavigate={ctx.onNavigate} />
+));
+view([
+  'payroll-disbursements',
+  'payrolls-disbursements',
+  'bank-disbursements',
+  'disbursements',
+  '/finance-hr/payrolls/disbursements',
+  '/dashboard/payroll-disbursements',
+  '/payrolls/disbursements',
+  '/finance-hr/payrolls/bank-disbursements',
+  '/finance-hr/payrolls/ach',
+], (ctx) => (
+  <PayrollDisbursementsView onNavigate={ctx.onNavigate} />
 ));
 view('reservations', (ctx) => <ReservationsView onNavigate={ctx.onNavigate} merchantId={merchantId()} />);
 view('reservation-tables', (ctx) => <ReservationTablesView onNavigate={ctx.onNavigate} merchantId={merchantId()} />);

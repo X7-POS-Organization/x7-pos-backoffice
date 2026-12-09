@@ -154,6 +154,7 @@ const EXACT_ROUTES: Record<string, RouteNav> = Object.fromEntries([
   ...routes('finance-hr', 'payroll-tips', '/finance-hr/payrolls/tips', '/dashboard/payroll-tips', '/payrolls/tips', '/finance-hr/payrolls/tip-pool', '/finance-hr/payrolls/tips-integration'),
   ...routes('finance-hr', 'payroll-adjustments', '/finance-hr/payrolls/adjustments', '/dashboard/payroll-adjustments', '/payrolls/adjustments'),
   ...routes('finance-hr', 'payroll-tax-detail', '/finance-hr/payrolls/tax-detail', '/dashboard/payroll-tax-detail', '/payrolls/tax-detail', '/finance-hr/payrolls/tax'),
+  ...routes('finance-hr', 'payroll-disbursements', '/finance-hr/payrolls/disbursements', '/dashboard/payroll-disbursements', '/payrolls/disbursements', '/finance-hr/payrolls/bank-disbursements', '/finance-hr/payrolls/ach'),
 ]);
 
 /** Secciones cuyas sub-URLs abren MerchantFrame aunque no estén en la tabla. */

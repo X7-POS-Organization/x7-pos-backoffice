@@ -1,9 +1,15 @@
 import { apiRequest } from '@/shared/api/http';
 import type {
+  AchBatchTransmissionResult,
+  BatchDisbursementConfirmationResult,
+  CanonicalTransferStatus,
+  MappedPayrollDisbursementRow,
   PayrollAdjustment,
   PayrollAdjustmentType,
   PayrollAdjustmentsMetrics,
   PayrollCalculationVerification,
+  PayrollDisbursement,
+  PayrollDisbursementMetrics,
   PayrollEntry,
   PayrollMetrics,
   PayrollNavHubItem,
@@ -19,6 +25,7 @@ import type {
   PayrollTipSettlement,
   PayrollTipsCashMovement,
   PayrollTipsMetrics,
+  RetryFailedDisbursementsResult,
   CollaboratorTipAllocation,
   TipAllocationMappingStatus,
   TipCashDrawerReconciliationResult,
@@ -379,6 +386,13 @@ export const DEFAULT_PAYROLL_NAV_ITEMS: PayrollNavHubItem[] = [
     featureId: 'payroll-tax-detail',
     icon: 'receipt_long',
   },
+  {
+    id: 'payroll-disbursements',
+    label: 'BANK DISBURSEMENTS',
+    path: '/finance-hr/payrolls/disbursements',
+    featureId: 'payroll-disbursements',
+    icon: 'account_balance',
+  },
 ];
 
 /**
@@ -390,6 +404,9 @@ export const resolveActivePayrollTab = (
 ): PayrollSubModuleId => {
   if (activeTab) {
     const tabLower = activeTab.toLowerCase().trim();
+    if (tabLower.includes('disburs') || tabLower === 'ach' || tabLower.includes('ach-control')) {
+      return 'payroll-disbursements';
+    }
     if (tabLower.includes('tip')) return 'payroll-tips';
     if (tabLower.includes('sync') || tabLower.includes('time')) return 'payroll-time-sync';
     if (tabLower.includes('adjustment')) return 'payroll-adjustments';
@@ -401,6 +418,16 @@ export const resolveActivePayrollTab = (
 
   if (currentRoute) {
     const routeLower = currentRoute.toLowerCase().split('?')[0].split('#')[0].replace(/\/+$/, '');
+    if (
+      routeLower.includes('payroll-disbursement') ||
+      routeLower.includes('/payrolls/disbursements') ||
+      routeLower.includes('/payrolls/bank-disbursements') ||
+      routeLower.includes('/payrolls/ach') ||
+      routeLower.endsWith('/disbursements') ||
+      routeLower.endsWith('/ach')
+    ) {
+      return 'payroll-disbursements';
+    }
     if (
       routeLower.includes('payroll-tips') ||
       routeLower.includes('/payrolls/tips') ||
@@ -3607,6 +3634,803 @@ export const generateAndPersistPayrollTaxes = async (
     taxDetails: Array.from(persistedTaxMap.values()),
     updatedEntries: finalEntries,
   };
+};
+
+// ── Bank Disbursements & ACH Batch Helpers ─────────────────────────────────
+
+export type NormalizedDisbursementCategory =
+  | 'SUCCESSFUL'
+  | 'PENDING_BANK_APPROVAL'
+  | 'FAILED_REJECTED'
+  | 'CANCELLED';
+
+/**
+ * Normalizes a raw backend camelCase or snake_case disbursement / transfer record
+ * into the canonical PayrollDisbursement shape.
+ */
+export const normalizePayrollDisbursementRecord = (
+  raw: PayrollDisbursement | Record<string, unknown>,
+): PayrollDisbursement => {
+  const item = raw as Record<string, unknown>;
+  const nestedCollab = item.collaborator as
+    | { id?: number | string; name?: string; first_name?: string; last_name?: string }
+    | undefined;
+
+  const collaboratorId =
+    (item.collaborator_id as number | string | undefined) ??
+    (item.collaboratorId as number | string | undefined) ??
+    nestedCollab?.id;
+
+  const collaboratorName =
+    (item.collaborator_name as string | undefined) ??
+    (item.collaboratorName as string | undefined) ??
+    nestedCollab?.name ??
+    (nestedCollab?.first_name || nestedCollab?.last_name
+      ? `${nestedCollab.first_name ?? ''} ${nestedCollab.last_name ?? ''}`.trim()
+      : undefined);
+
+  const netAmount = parseMonetaryValue(
+    item.net_amount ??
+      item.netAmount ??
+      item.disbursed_amount ??
+      item.disbursedAmount ??
+      item.net_total ??
+      item.netTotal ??
+      item.amount,
+  );
+
+  const rawStatus = String(item.status ?? item.transfer_status ?? item.transferStatus ?? 'PENDING_BANK_APPROVAL')
+    .toUpperCase()
+    .trim();
+
+  return {
+    ...(raw as PayrollDisbursement),
+    id: (item.id as string | number) ?? '',
+    payroll_run_id: (item.payroll_run_id ?? item.payrollRunId) as string | number | undefined,
+    payroll_entry_id: (item.payroll_entry_id ?? item.payrollEntryId) as string | number | undefined,
+    collaborator_id: collaboratorId,
+    collaborator_name: collaboratorName,
+    bank_name: (item.bank_name ?? item.bankName) as string | undefined,
+    account_number_last4: (item.account_number_last4 ?? item.accountNumberLast4) as string | undefined,
+    routing_number: (item.routing_number ?? item.routingNumber) as string | undefined,
+    ach_batch_id: (item.ach_batch_id ?? item.achBatchId ?? item.batch_id ?? item.batchId ?? null) as
+      | string
+      | number
+      | null,
+    ach_trace_number: (item.ach_trace_number ?? item.achTraceNumber ?? item.trace_number ?? null) as
+      | string
+      | null,
+    payment_method: String(item.payment_method ?? item.paymentMethod ?? 'ACH')
+      .toUpperCase()
+      .trim(),
+    net_amount: Math.round(netAmount * 100) / 100,
+    status: rawStatus || 'PENDING_BANK_APPROVAL',
+    rejection_reason: (item.rejection_reason ?? item.rejectionReason ?? item.failure_reason ?? item.failureReason ?? null) as
+      | string
+      | null,
+    disbursed_at: (item.disbursed_at ?? item.disbursedAt ?? null) as string | null,
+    created_at: (item.created_at ?? item.createdAt) as string | undefined,
+    updated_at: (item.updated_at ?? item.updatedAt) as string | undefined,
+    deleted_at: (item.deleted_at ?? item.deletedAt ?? null) as string | null,
+  };
+};
+
+/**
+ * Classifies a disbursement record's execution status into a canonical banking bucket.
+ */
+export const classifyPayrollDisbursementStatus = (
+  status?: string | null,
+): NormalizedDisbursementCategory => {
+  const normalized = String(status ?? '')
+    .toUpperCase()
+    .trim()
+    .replace(/[\s-]+/g, '_');
+
+  if (
+    normalized === 'CANCELLED' ||
+    normalized === 'CANCELED' ||
+    normalized === 'VOID' ||
+    normalized === 'VOIDED'
+  ) {
+    return 'CANCELLED';
+  }
+
+  if (
+    normalized === 'FAILED' ||
+    normalized === 'REJECTED' ||
+    normalized === 'RETURNED' ||
+    normalized === 'BOUNCED' ||
+    normalized === 'DECLINED' ||
+    normalized === 'ERROR' ||
+    normalized === 'ACH_REJECTED' ||
+    normalized === 'ACH_FAILED'
+  ) {
+    return 'FAILED_REJECTED';
+  }
+
+  if (
+    normalized === 'SUCCESSFUL' ||
+    normalized === 'SUCCESS' ||
+    normalized === 'COMPLETED' ||
+    normalized === 'COMPLETE' ||
+    normalized === 'PAID' ||
+    normalized === 'SETTLED' ||
+    normalized === 'DISBURSED' ||
+    normalized === 'CLEARED' ||
+    normalized === 'VERIFIED'
+  ) {
+    return 'SUCCESSFUL';
+  }
+
+  return 'PENDING_BANK_APPROVAL';
+};
+
+/**
+ * Computes banking disbursement KPIs from a list of PayrollDisbursement records:
+ * - Disbursed Volume ($): SUM(net_amount) across successful/settled transfers
+ * - Successful Transfers Count: COUNT of successful/settled transfers
+ * - Pending Bank Approval: COUNT & SUM(net_amount) awaiting bank approval/clearance
+ * - Failed / Rejected ACH Payments: COUNT & SUM(net_amount) failed/rejected transfers
+ * Soft-deleted (deleted_at != null) and CANCELLED/VOID records are excluded.
+ */
+export const calculatePayrollDisbursementMetrics = (
+  disbursements: PayrollDisbursement[],
+): PayrollDisbursementMetrics => {
+  let disbursedVolume = 0;
+  let successfulTransfersCount = 0;
+  let pendingBankApprovalCount = 0;
+  let pendingBankApprovalAmount = 0;
+  let failedRejectedCount = 0;
+  let failedRejectedAmount = 0;
+  let totalTransfersCount = 0;
+  let totalScheduledVolume = 0;
+
+  for (const record of disbursements) {
+    if (!record || record.deleted_at) continue;
+
+    const category = classifyPayrollDisbursementStatus(record.status);
+    if (category === 'CANCELLED') continue;
+
+    const amount = parseMonetaryValue(
+      record.net_amount ??
+        record.disbursed_amount ??
+        record.net_total ??
+        record.amount,
+    );
+
+    totalTransfersCount += 1;
+    totalScheduledVolume += amount;
+
+    if (category === 'SUCCESSFUL') {
+      successfulTransfersCount += 1;
+      disbursedVolume += amount;
+    } else if (category === 'FAILED_REJECTED') {
+      failedRejectedCount += 1;
+      failedRejectedAmount += amount;
+    } else {
+      pendingBankApprovalCount += 1;
+      pendingBankApprovalAmount += amount;
+    }
+  }
+
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+
+  return {
+    disbursedVolume: round2(disbursedVolume),
+    successfulTransfersCount,
+    pendingBankApprovalCount,
+    pendingBankApprovalAmount: round2(pendingBankApprovalAmount),
+    failedRejectedCount,
+    failedRejectedAmount: round2(failedRejectedAmount),
+    totalTransfersCount,
+    totalScheduledVolume: round2(totalScheduledVolume),
+  };
+};
+
+/**
+ * Generates NACHA / ACH batch transmission file content for payroll bank disbursements.
+ * Excludes soft-deleted and cancelled records.
+ */
+export const generateDisbursementsAchBatchContent = (
+  disbursements: PayrollDisbursement[],
+  options: { payrollRunId?: string | number; batchId?: string } = {},
+): string => {
+  const now = new Date();
+  const dateFormatted = now.toISOString().slice(2, 10).replace(/-/g, '');
+  const timeFormatted = now.toTimeString().slice(0, 5).replace(/:/g, '');
+  const batchNumber = String(options.batchId ?? '0000001')
+    .replace(/[^0-9]/g, '')
+    .slice(-7)
+    .padStart(7, '0');
+
+  const eligible = disbursements.filter((record) => {
+    if (!record || record.deleted_at) return false;
+    return classifyPayrollDisbursementStatus(record.status) !== 'CANCELLED';
+  });
+
+  // File Header Record (Type 1)
+  const fileHeader = `101 123456789 987654321${dateFormatted}${timeFormatted}A094101BANK ACH CLEARINGHOUSE   PAYROLL DISBURSEMENTS `;
+
+  // Batch Header Record (Type 5)
+  const runLabel = options.payrollRunId !== undefined ? `RUN${options.payrollRunId}` : 'PAYROLL';
+  const entryDesc = runLabel.toUpperCase().padEnd(10, ' ').slice(0, 10);
+  const batchHeader = `5200X7 POS PAYROLL          1234567890PPD${entryDesc}${dateFormatted}${dateFormatted}   11234567${batchNumber}`;
+
+  let totalCreditCents = 0;
+
+  // Entry Detail Records (Type 6)
+  const entryLines = eligible.map((record, idx) => {
+    const amount = parseMonetaryValue(
+      record.net_amount ??
+        record.disbursed_amount ??
+        record.net_total ??
+        record.amount,
+    );
+    const cents = Math.max(0, Math.round(amount * 100));
+    totalCreditCents += cents;
+
+    const routing = String(record.routing_number ?? '123456789')
+      .replace(/[^0-9]/g, '')
+      .padStart(9, '0')
+      .slice(0, 9);
+    const account = String(
+      record.account_number ??
+        (record.account_number_last4 ? `XXXX${record.account_number_last4}` : `ACCT${record.id}`),
+    )
+      .padEnd(17, ' ')
+      .slice(0, 17);
+    const centsStr = String(cents).padStart(10, '0');
+    const recipientId = String(record.collaborator_id ?? record.id)
+      .padEnd(15, ' ')
+      .slice(0, 15);
+    const recipientName = String(
+      record.collaborator_name ??
+        record.collaborator?.name ??
+        `COLLABORATOR ${record.collaborator_id ?? record.id}`,
+    )
+      .toUpperCase()
+      .padEnd(22, ' ')
+      .slice(0, 22);
+    const traceNum = String(idx + 1).padStart(7, '0');
+
+    return `622${routing}${account}${centsStr}${recipientId}${recipientName}  01234567${traceNum}`;
+  });
+
+  const entryCountStr = String(entryLines.length).padStart(6, '0');
+  const totalCreditStr = String(totalCreditCents).padStart(12, '0');
+
+  // Batch Control Record (Type 8)
+  const batchControl = `8200${entryCountStr}000000000000000000000000${totalCreditStr}1234567890                         1234567${batchNumber}`;
+
+  // File Control Record (Type 9)
+  const fileControl = `9000001000001${entryCountStr}000000000000000000000000${totalCreditStr}                                       `;
+
+  return [fileHeader, batchHeader, ...entryLines, batchControl, fileControl].join('\n');
+};
+
+/**
+ * Triggers a browser download of the NACHA / ACH payroll disbursement batch file.
+ */
+export const downloadDisbursementsAchBatchFile = (
+  disbursements: PayrollDisbursement[],
+  filename = `payroll_ach_batch_${new Date().toISOString().slice(0, 10)}.ach`,
+  options: { payrollRunId?: string | number; batchId?: string } = {},
+): string => {
+  const achContent = generateDisbursementsAchBatchContent(disbursements, options);
+  if (typeof document !== 'undefined') {
+    const encodedUri = 'data:text/plain;charset=utf-8,\uFEFF' + encodeURIComponent(achContent);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', filename);
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+  return achContent;
+};
+
+/**
+ * Converts a raw disbursement status into one of the three canonical UI transfer states:
+ * PENDING | SUCCESSFUL | FAILED
+ */
+export const toCanonicalTransferStatus = (status?: string | null): CanonicalTransferStatus => {
+  const category = classifyPayrollDisbursementStatus(status);
+  if (category === 'SUCCESSFUL') return 'SUCCESSFUL';
+  if (category === 'FAILED_REJECTED') return 'FAILED';
+  return 'PENDING';
+};
+
+/**
+ * Returns color-coded badge treatment metadata for transfer states:
+ * - SUCCESSFUL -> emerald/green
+ * - PENDING    -> amber/yellow
+ * - FAILED     -> rose/red
+ */
+export const getDisbursementStatusBadgeTreatment = (
+  status?: string | null,
+): {
+  canonicalStatus: CanonicalTransferStatus;
+  label: string;
+  colorName: 'emerald' | 'amber' | 'rose';
+  badgeClass: string;
+  dotClass: string;
+  icon: string;
+  iconClass: string;
+} => {
+  const canonical = toCanonicalTransferStatus(status);
+
+  switch (canonical) {
+    case 'SUCCESSFUL':
+      return {
+        canonicalStatus: 'SUCCESSFUL',
+        label: 'SUCCESSFUL',
+        colorName: 'emerald',
+        badgeClass: 'bg-emerald-50 text-emerald-800 border border-emerald-300 ring-1 ring-emerald-200/60',
+        dotClass: 'bg-emerald-500',
+        icon: 'verified',
+        iconClass: 'text-emerald-700',
+      };
+    case 'FAILED':
+      return {
+        canonicalStatus: 'FAILED',
+        label: 'FAILED',
+        colorName: 'rose',
+        badgeClass: 'bg-rose-50 text-rose-800 border border-rose-300 ring-1 ring-rose-200/60',
+        dotClass: 'bg-rose-500',
+        icon: 'error_outline',
+        iconClass: 'text-rose-700',
+      };
+    case 'PENDING':
+    default:
+      return {
+        canonicalStatus: 'PENDING',
+        label: 'PENDING',
+        colorName: 'amber',
+        badgeClass: 'bg-amber-50 text-amber-800 border border-amber-300 ring-1 ring-amber-200/60',
+        dotClass: 'bg-amber-500',
+        icon: 'schedule',
+        iconClass: 'text-amber-700',
+      };
+  }
+};
+
+/**
+ * Formats a collaborator's masked bank account reference (e.g. ••••4821).
+ */
+export const formatMaskedBankAccount = (disbursement: PayrollDisbursement): string => {
+  const last4 = String(disbursement.account_number_last4 ?? '').trim();
+  if (last4) return `••••${last4.slice(-4)}`;
+
+  const fullAcc = String(disbursement.account_number ?? '').trim();
+  if (fullAcc) {
+    const digits = fullAcc.replace(/\s+/g, '');
+    return digits.length >= 4 ? `••••${digits.slice(-4)}` : `••••${digits}`;
+  }
+
+  return '••••0000';
+};
+
+/**
+ * Maps individual disbursement logs to their corresponding PayrollEntry records
+ * to display collaborator details, bank account routing references, net_total
+ * reconciliation, and canonical transfer states.
+ */
+export const mapDisbursementsToPayrollEntries = (
+  disbursements: PayrollDisbursement[],
+  payrollEntries: PayrollEntry[] = [],
+): MappedPayrollDisbursementRow[] => {
+  const activeEntries = payrollEntries.filter((e) => e && !isPayrollEntrySoftDeleted(e));
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+
+  return disbursements
+    .filter((raw) => {
+      if (!raw || raw.deleted_at) return false;
+      return classifyPayrollDisbursementStatus(raw.status) !== 'CANCELLED';
+    })
+    .map((raw, idx) => {
+      const normalized = normalizePayrollDisbursementRecord(raw);
+      const rowId = String(normalized.id || `DISB-ROW-${idx + 1}`);
+
+      // Match corresponding PayrollEntry by entry ID, collaborator ID, or collaborator name
+      const matchedEntry = activeEntries.find((entry) => {
+        if (
+          normalized.payroll_entry_id !== undefined &&
+          normalized.payroll_entry_id !== null &&
+          normalized.payroll_entry_id !== ''
+        ) {
+          if (
+            String(entry.id) === String(normalized.payroll_entry_id) ||
+            (entry.entry_id !== undefined &&
+              String(entry.entry_id) === String(normalized.payroll_entry_id))
+          ) {
+            return true;
+          }
+        }
+        if (
+          normalized.collaborator_id !== undefined &&
+          normalized.collaborator_id !== null &&
+          entry.collaborator_id !== undefined &&
+          String(entry.collaborator_id) === String(normalized.collaborator_id)
+        ) {
+          return true;
+        }
+        const entryName = getPayrollCollaboratorName(entry).toLowerCase();
+        const disbName = String(normalized.collaborator_name ?? '').trim().toLowerCase();
+        return Boolean(entryName && disbName && entryName === disbName);
+      });
+
+      const resolvedName =
+        String(normalized.collaborator_name ?? '').trim() ||
+        (matchedEntry ? getPayrollCollaboratorName(matchedEntry) : '') ||
+        (normalized.collaborator_id !== undefined
+          ? `Collaborator #${normalized.collaborator_id}`
+          : `Recipient #${rowId}`);
+
+      const resolvedRole =
+        normalized.collaborator?.role ??
+        matchedEntry?.collaborator?.role ??
+        undefined;
+
+      const netAmount = round2(
+        parseMonetaryValue(
+          normalized.net_amount ??
+            normalized.disbursed_amount ??
+            normalized.net_total ??
+            normalized.amount ??
+            matchedEntry?.net_total,
+        ),
+      );
+
+      const payrollEntryNetTotal = matchedEntry
+        ? round2(parseMonetaryValue(matchedEntry.net_total))
+        : netAmount;
+
+      const variance = round2(netAmount - payrollEntryNetTotal);
+      const bankName = String(normalized.bank_name ?? '').trim() || 'Direct Deposit ACH';
+      const maskedAccount = formatMaskedBankAccount(normalized);
+      const routingNumber = String(normalized.routing_number ?? '').trim() || '—';
+      const bankReferenceCode =
+        String(normalized.ach_trace_number ?? normalized.trace_number ?? '').trim() ||
+        String(normalized.ach_batch_id ?? normalized.batch_id ?? '').trim() ||
+        `ACH-${rowId}`;
+
+      return {
+        disbursement: normalized,
+        rowId,
+        collaboratorName: resolvedName,
+        collaboratorId: normalized.collaborator_id ?? matchedEntry?.collaborator_id,
+        collaboratorRole: resolvedRole,
+        bankName,
+        maskedAccount,
+        routingNumber,
+        bankReferenceCode,
+        netAmount,
+        payrollEntryId: normalized.payroll_entry_id ?? matchedEntry?.id ?? matchedEntry?.entry_id ?? null,
+        payrollEntryNetTotal,
+        hasLinkedPayrollEntry: Boolean(matchedEntry),
+        variance,
+        transferStatus: toCanonicalTransferStatus(normalized.status),
+        rejectionReason: normalized.rejection_reason ?? normalized.failure_reason ?? null,
+        disbursedAt: normalized.disbursed_at ?? null,
+      };
+    });
+};
+
+/**
+ * Filters mapped disbursement rows by search query (collaborator, bank, routing, reference, entry ID)
+ * and canonical transfer status (ALL | PENDING | SUCCESSFUL | FAILED).
+ */
+export const filterMappedDisbursementRows = (
+  rows: MappedPayrollDisbursementRow[],
+  searchQuery = '',
+  statusFilter: 'ALL' | CanonicalTransferStatus | string = 'ALL',
+): MappedPayrollDisbursementRow[] => {
+  const term = searchQuery.trim().toLowerCase();
+  const normalizedFilter = String(statusFilter ?? 'ALL').toUpperCase().trim();
+
+  return rows.filter((row) => {
+    if (normalizedFilter !== 'ALL' && row.transferStatus !== normalizedFilter) {
+      return false;
+    }
+
+    if (!term) return true;
+
+    const searchable = [
+      row.rowId,
+      row.collaboratorName,
+      row.collaboratorId !== undefined ? String(row.collaboratorId) : '',
+      row.collaboratorRole ?? '',
+      row.bankName,
+      row.maskedAccount,
+      row.routingNumber,
+      row.bankReferenceCode,
+      row.payrollEntryId !== null && row.payrollEntryId !== undefined
+        ? String(row.payrollEntryId)
+        : '',
+      row.transferStatus,
+      row.rejectionReason ?? '',
+    ]
+      .join(' ')
+      .toLowerCase();
+
+    return searchable.includes(term);
+  });
+};
+
+/**
+ * Confirms a batch of pending disbursements (transitioning them to SUCCESSFUL with timestamp).
+ * When all active (non-cancelled, non-deleted) disbursements are SUCCESSFUL, updates the
+ * linked PayrollRun status to PAID.
+ */
+export const confirmDisbursementBatch = (
+  disbursements: PayrollDisbursement[],
+  payrollRun?: PayrollRun,
+  targetIds?: (string | number)[],
+): BatchDisbursementConfirmationResult => {
+  const nowIso = new Date().toISOString();
+  const hasTargets = targetIds !== undefined && targetIds.length > 0;
+  const targetSet = hasTargets ? new Set(targetIds.map(String)) : null;
+
+  const confirmedDisbursements: PayrollDisbursement[] = [];
+
+  const allDisbursements = disbursements.map((raw) => {
+    const record = normalizePayrollDisbursementRecord(raw);
+    if (record.deleted_at || classifyPayrollDisbursementStatus(record.status) === 'CANCELLED') {
+      return record;
+    }
+
+    const inScope = !targetSet || targetSet.has(String(record.id));
+    const currentStatus = toCanonicalTransferStatus(record.status);
+
+    if (inScope && currentStatus === 'PENDING') {
+      const confirmed: PayrollDisbursement = {
+        ...record,
+        status: 'SUCCESSFUL',
+        disbursed_at: record.disbursed_at ?? nowIso,
+        updated_at: nowIso,
+      };
+      confirmedDisbursements.push(confirmed);
+      return confirmed;
+    }
+
+    return record;
+  });
+
+  const activeAfter = allDisbursements.filter(
+    (r) => !r.deleted_at && classifyPayrollDisbursementStatus(r.status) !== 'CANCELLED',
+  );
+  const allSuccessful =
+    activeAfter.length > 0 &&
+    activeAfter.every((r) => toCanonicalTransferStatus(r.status) === 'SUCCESSFUL');
+
+  let updatedPayrollRun: PayrollRun | undefined = payrollRun;
+  let payrollRunMarkedPaid = false;
+
+  if (allSuccessful && payrollRun) {
+    updatedPayrollRun = {
+      ...payrollRun,
+      status: 'PAID',
+      updated_at: nowIso,
+    };
+    payrollRunMarkedPaid = true;
+  }
+
+  return {
+    confirmedDisbursements,
+    allDisbursements,
+    updatedPayrollRun,
+    payrollRunMarkedPaid,
+    confirmedAt: nowIso,
+  };
+};
+
+/**
+ * Prepares and stamps a NACHA / ACH transmission batch for eligible payroll disbursements.
+ * Respects optional selectedIds scope and excludes soft-deleted / cancelled records.
+ */
+export const transmitDisbursementsAchBatch = (
+  disbursements: PayrollDisbursement[],
+  options: {
+    payrollRunId?: string | number;
+    selectedIds?: (string | number)[];
+    filename?: string;
+    batchId?: string;
+  } = {},
+): AchBatchTransmissionResult => {
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const dateStamp = nowIso.slice(0, 10);
+  const batchId =
+    options.batchId ||
+    `ACH-${dateStamp.replace(/-/g, '')}-${String(now.getTime()).slice(-4)}`;
+  const filename =
+    options.filename ||
+    (options.payrollRunId !== undefined && options.payrollRunId !== ''
+      ? `payroll_ach_batch_run_${String(options.payrollRunId)}_${dateStamp}.ach`
+      : `payroll_ach_batch_${dateStamp}.ach`);
+
+  const hasSelection = options.selectedIds !== undefined && options.selectedIds.length > 0;
+  const selectedSet = hasSelection ? new Set(options.selectedIds!.map(String)) : null;
+
+  const transmittedDisbursements: PayrollDisbursement[] = [];
+  let totalAmount = 0;
+
+  const updatedDisbursements = disbursements.map((raw) => {
+    const record = normalizePayrollDisbursementRecord(raw);
+    if (record.deleted_at || classifyPayrollDisbursementStatus(record.status) === 'CANCELLED') {
+      return record;
+    }
+
+    const inScope = !selectedSet || selectedSet.has(String(record.id));
+    if (!inScope) return record;
+
+    const currentCanonical = toCanonicalTransferStatus(record.status);
+    // Include pending/submitted/successful transfers in the transmission record; stamp batch ID
+    if (currentCanonical !== 'FAILED') {
+      const amt = parseMonetaryValue(
+        record.net_amount ?? record.disbursed_amount ?? record.net_total ?? record.amount,
+      );
+      totalAmount += amt;
+
+      const updated: PayrollDisbursement = {
+        ...record,
+        ach_batch_id: record.ach_batch_id || batchId,
+        status: currentCanonical === 'PENDING' ? 'SUBMITTED' : record.status,
+        updated_at: nowIso,
+      };
+      transmittedDisbursements.push(updated);
+      return updated;
+    }
+
+    return record;
+  });
+
+  const achContent = generateDisbursementsAchBatchContent(transmittedDisbursements, {
+    payrollRunId: options.payrollRunId,
+    batchId,
+  });
+
+  return {
+    batchId,
+    filename,
+    achContent,
+    transmittedDisbursements,
+    updatedDisbursements,
+    transmittedCount: transmittedDisbursements.length,
+    totalAmount: Math.round(totalAmount * 100) / 100,
+    transmittedAt: nowIso,
+  };
+};
+
+/**
+ * Re-queues FAILED / REJECTED disbursement transfers back to PENDING status for banking retry.
+ */
+export const retryFailedDisbursements = (
+  disbursements: PayrollDisbursement[],
+  selectedIds?: (string | number)[],
+): RetryFailedDisbursementsResult => {
+  const nowIso = new Date().toISOString();
+  const hasSelection = selectedIds !== undefined && selectedIds.length > 0;
+  const selectedSet = hasSelection ? new Set(selectedIds.map(String)) : null;
+
+  const retriedDisbursements: PayrollDisbursement[] = [];
+  let retriedAmount = 0;
+
+  const updatedDisbursements = disbursements.map((raw) => {
+    const record = normalizePayrollDisbursementRecord(raw);
+    if (record.deleted_at || classifyPayrollDisbursementStatus(record.status) === 'CANCELLED') {
+      return record;
+    }
+
+    const inScope = !selectedSet || selectedSet.has(String(record.id));
+    if (inScope && toCanonicalTransferStatus(record.status) === 'FAILED') {
+      const amt = parseMonetaryValue(
+        record.net_amount ?? record.disbursed_amount ?? record.net_total ?? record.amount,
+      );
+      retriedAmount += amt;
+
+      const retried: PayrollDisbursement = {
+        ...record,
+        status: 'PENDING',
+        rejection_reason: null,
+        failure_reason: null,
+        disbursed_at: null,
+        updated_at: nowIso,
+      };
+      retriedDisbursements.push(retried);
+      return retried;
+    }
+
+    return record;
+  });
+
+  return {
+    updatedDisbursements,
+    retriedDisbursements,
+    retriedCount: retriedDisbursements.length,
+    retriedAmount: Math.round(retriedAmount * 100) / 100,
+  };
+};
+
+/**
+ * Generates an escape-safe CSV bank disbursement & payment receipts audit report.
+ */
+export const generateDisbursementsBankReportCsv = (
+  disbursements: PayrollDisbursement[],
+  payrollEntries: PayrollEntry[] = [],
+): string => {
+  const mappedRows = mapDisbursementsToPayrollEntries(disbursements, payrollEntries);
+
+  const headers = [
+    'Disbursement ID',
+    'Payroll Run ID',
+    'Payroll Entry ID',
+    'Collaborator ID',
+    'Collaborator Name',
+    'Bank Name',
+    'Masked Account',
+    'ABA Routing Number',
+    'ACH Reference',
+    'Net Amount',
+    'PayrollEntry net_total',
+    'Variance',
+    'Transfer Status',
+    'Rejection Reason',
+    'Disbursed At',
+  ];
+
+  const escapeCsv = (val: unknown): string => {
+    const str = val === null || val === undefined ? '' : String(val);
+    if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+
+  const rows = mappedRows.map((row) =>
+    [
+      escapeCsv(row.rowId),
+      escapeCsv(row.disbursement.payroll_run_id ?? ''),
+      escapeCsv(row.payrollEntryId ?? ''),
+      escapeCsv(row.collaboratorId ?? ''),
+      escapeCsv(row.collaboratorName),
+      escapeCsv(row.bankName),
+      escapeCsv(row.maskedAccount),
+      escapeCsv(row.routingNumber),
+      escapeCsv(row.bankReferenceCode),
+      escapeCsv(row.netAmount.toFixed(2)),
+      escapeCsv(row.payrollEntryNetTotal.toFixed(2)),
+      escapeCsv(row.variance.toFixed(2)),
+      escapeCsv(row.transferStatus),
+      escapeCsv(row.rejectionReason ?? ''),
+      escapeCsv(row.disbursedAt ?? ''),
+    ].join(','),
+  );
+
+  return [headers.join(','), ...rows].join('\n');
+};
+
+/**
+ * Triggers a browser download of the bank disbursement report CSV.
+ */
+export const downloadDisbursementsBankReportCsv = (
+  disbursements: PayrollDisbursement[],
+  payrollEntries: PayrollEntry[] = [],
+  filename = `payroll_bank_disbursements_report_${new Date().toISOString().slice(0, 10)}.csv`,
+): string => {
+  const csvContent = generateDisbursementsBankReportCsv(disbursements, payrollEntries);
+  if (typeof document !== 'undefined') {
+    const encodedUri = 'data:text/csv;charset=utf-8,\uFEFF' + encodeURIComponent(csvContent);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', filename);
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+  return csvContent;
 };
 
 

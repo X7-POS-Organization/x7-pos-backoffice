@@ -12,6 +12,7 @@ import { resolveStaffTarget } from '@/platform/merchant-frame/merchant-routes';
 import { OrderPaymentsView } from '@/modules/restaurant-operations/pos/views/OrderPaymentsView';
 import { PayrollRunsView } from '@/components/MerchantFrame/views/finance-hr/payrolls/PayrollRunsView';
 import { PayrollTipsView } from '@/components/MerchantFrame/views/finance-hr/payrolls/PayrollTipsView';
+import { PayrollDisbursementsView } from '@/components/MerchantFrame/views/finance-hr/payrolls/PayrollDisbursementsView';
 import { PaymentGatewayConfigsView } from '@/modules/restaurant-operations/pos/views/PaymentGatewayConfigsView';
 import { PaymentTerminalsView } from '@/modules/restaurant-operations/pos/views/PaymentTerminalsView';
 import { CompaniesDirectoryView } from '@/components/MerchantFrame/views/platform-saas/companies/CompaniesDirectoryView';
@@ -91,6 +92,8 @@ describe('merchant view registry', () => {
     expect(viewFor('/finance-hr/payrolls/runs').type).toBe(PayrollRunsView);
     expect(viewFor('payroll-tips').type).toBe(PayrollTipsView);
     expect(viewFor('/finance-hr/payrolls/tips').type).toBe(PayrollTipsView);
+    expect(viewFor('payroll-disbursements').type).toBe(PayrollDisbursementsView);
+    expect(viewFor('/finance-hr/payrolls/disbursements').type).toBe(PayrollDisbursementsView);
   });
 });
 

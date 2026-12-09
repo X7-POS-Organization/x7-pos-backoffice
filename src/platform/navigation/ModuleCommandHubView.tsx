@@ -771,6 +771,13 @@ const KNOWN_CARD_METADATA: Record<string, CardMetadata> = {
     badge: 'Tax Withholdings Active',
     badgeVariant: 'emerald',
   },
+  'payroll-disbursements': {
+    title: 'Payroll Bank Disbursements & ACH',
+    subtitle: 'ACH BATCHES & BANK EXECUTION',
+    description: 'Monitor direct deposit execution, transmit NACHA ACH batches, retry rejected transfers, and confirm paid payroll runs.',
+    badge: 'ACH Control Active',
+    badgeVariant: 'emerald',
+  },
 
   // ---- Financial Engine ----
   'journal-entries': {

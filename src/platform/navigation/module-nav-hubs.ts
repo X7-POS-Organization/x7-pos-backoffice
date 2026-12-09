@@ -210,6 +210,7 @@ export const MODULE_NAV_HUBS: ModuleNavHub[] = [
       { featureId: 'payroll-tips', label: 'POS Tips & Pool Integration', icon: 'card_giftcard', live: true, description: 'Audit pooled tips and direct tip settlements per payroll cycle, map to employee gross totals, and reconcile with cash drawers.' },
       { featureId: 'payroll-adjustments', label: 'Payroll Adjustments & Bonuses', icon: 'tune', live: true, description: 'Apply discretionary bonuses, staff advances, performance commissions, and manual deductions.' },
       { featureId: 'payroll-tax-detail', label: 'Payroll Tax Detail & Withholdings', icon: 'percent', live: true, description: 'Audit statutory income tax withholdings, social security contributions, and employer tax liabilities.' },
+      { featureId: 'payroll-disbursements', label: 'Payroll Bank Disbursements & ACH', icon: 'account_balance', live: true, description: 'Monitor direct deposit execution, transmit NACHA ACH batches, retry rejected transfers, and confirm paid payroll runs.' },
     ],
   },
   {
@@ -525,6 +526,7 @@ export function subscribeAuthorizedFeatures(listener: () => void): () => void {
 const DERIVED_FEATURE_AUTHORIZATION: Record<string, string[]> = {
   'payroll-time-sync': ['payroll-entries', 'payroll-runs'],
   'payroll-tips': ['payroll-entries', 'payroll-runs'],
+  'payroll-disbursements': ['payroll-entries', 'payroll-runs'],
 };
 
 /**

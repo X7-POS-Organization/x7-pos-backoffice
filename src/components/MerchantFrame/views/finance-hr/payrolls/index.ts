@@ -28,4 +28,8 @@ export * from './PayrollTipsHeader';
 export * from './PayrollTipsGrid';
 export * from './PayrollTipsQuickLaunch';
 export * from './PayrollTipsView';
+export * from './PayrollDisbursementsHeader';
+export * from './PayrollDisbursementsGrid';
+export * from './PayrollDisbursementsQuickLaunch';
+export * from './PayrollDisbursementsView';
 
