@@ -1,8 +1,15 @@
-import { apiRequest } from '@/shared/api/http';
+import { API_BASE, apiRequest, authHeaders } from '@/shared/api/http';
+import { ApiError, getApiErrorDetails } from '@/shared/lib/api-error';
+import { redirectToLogin } from '@/platform/auth/lib/auth-storage';
 import type {
+  AchBankRoutingFormat,
   AchBatchTransmissionResult,
   BatchDisbursementConfirmationResult,
   CanonicalTransferStatus,
+  ConvertTimeSyncDataDto,
+  ConvertTimeSyncDto,
+  GenerateAchFileDto,
+  GeneratedAchFileResponse,
   MappedPayrollDisbursementRow,
   PayrollAdjustment,
   PayrollAdjustmentType,
@@ -26,6 +33,8 @@ import type {
   PayrollTipsCashMovement,
   PayrollTipsMetrics,
   RetryFailedDisbursementsResult,
+  SyncPayrollTipsDataDto,
+  SyncPayrollTipsDto,
   CollaboratorTipAllocation,
   TipAllocationMappingStatus,
   TipCashDrawerReconciliationResult,
@@ -3996,7 +4005,8 @@ export const getDisbursementStatusBadgeTreatment = (
 };
 
 /**
- * Formats a collaborator's masked bank account reference (e.g. ••••4821).
+ * Formats a collaborator's masked bank account reference (e.g. ••••4821),
+ * or returns '—' when no bank account digits are present on the record.
  */
 export const formatMaskedBankAccount = (disbursement: PayrollDisbursement): string => {
   const last4 = String(disbursement.account_number_last4 ?? '').trim();
@@ -4008,7 +4018,115 @@ export const formatMaskedBankAccount = (disbursement: PayrollDisbursement): stri
     return digits.length >= 4 ? `••••${digits.slice(-4)}` : `••••${digits}`;
   }
 
-  return '••••0000';
+  return '—';
+};
+
+export interface CollaboratorDirectoryRecord {
+  id: string | number;
+  name?: string;
+  first_name?: string;
+  last_name?: string;
+  role?: string;
+  department?: string;
+  bank_name?: string;
+  account_number_last4?: string;
+  account_number?: string;
+  routing_number?: string;
+}
+
+/**
+ * Builds PayrollDisbursement records directly from real backend PayrollEntry,
+ * PayrollRun, and Collaborator records without fabricating bank account or
+ * ABA routing numbers.
+ */
+export const buildDisbursementsFromPayrollData = (
+  entries: PayrollEntry[],
+  payrollRun?: PayrollRun,
+  collaborators: CollaboratorDirectoryRecord[] = [],
+): PayrollDisbursement[] => {
+  const collabById = new Map<string, CollaboratorDirectoryRecord>();
+  for (const c of collaborators) {
+    if (c && c.id !== undefined && c.id !== null) {
+      collabById.set(String(c.id), c);
+    }
+  }
+
+  const runStatus = String(payrollRun?.status ?? '').toUpperCase().trim();
+  const isRunPaid = runStatus === 'PAID';
+  const isRunApproved = runStatus === 'APPROVED';
+
+  return entries
+    .filter((entry) => entry && !isPayrollEntrySoftDeleted(entry))
+    .map((entry) => {
+      const collabId = entry.collaborator_id ?? entry.collaborator?.id;
+      const matchedCollab =
+        collabId !== undefined && collabId !== null ? collabById.get(String(collabId)) : undefined;
+
+      const collabFullName = matchedCollab
+        ? (
+            matchedCollab.name ||
+            `${matchedCollab.first_name ?? ''} ${matchedCollab.last_name ?? ''}`.trim()
+          )
+        : '';
+
+      const resolvedName =
+        getPayrollCollaboratorName(entry) ||
+        collabFullName ||
+        (collabId !== undefined ? `Collaborator #${collabId}` : `Entry #${entry.id}`);
+
+      const resolvedRole =
+        entry.collaborator?.role ?? matchedCollab?.role ?? undefined;
+
+      const resolvedRunId = entry.payroll_run_id ?? payrollRun?.id;
+      const entryIdStr = String(entry.id ?? entry.entry_id ?? '');
+      const runIdStr = resolvedRunId !== undefined ? String(resolvedRunId) : '0';
+
+      const entryRecord = entry as Record<string, unknown>;
+      const bankName =
+        (entryRecord.bank_name as string | undefined) ??
+        matchedCollab?.bank_name ??
+        'Direct Deposit ACH';
+      const accountLast4 =
+        (entryRecord.account_number_last4 as string | undefined) ??
+        matchedCollab?.account_number_last4;
+      const accountNumber =
+        (entryRecord.account_number as string | undefined) ?? matchedCollab?.account_number;
+      const routingNumber =
+        (entryRecord.routing_number as string | undefined) ?? matchedCollab?.routing_number;
+
+      const derivedStatus = isRunPaid
+        ? 'SUCCESSFUL'
+        : isRunApproved
+          ? 'PENDING_BANK_APPROVAL'
+          : 'PENDING';
+
+      return normalizePayrollDisbursementRecord({
+        id: entry.id ?? entry.entry_id ?? `ENT-${runIdStr}`,
+        payroll_run_id: resolvedRunId,
+        payroll_entry_id: entry.id ?? entry.entry_id,
+        collaborator_id: collabId,
+        collaborator_name: resolvedName,
+        collaborator: {
+          id: collabId,
+          name: resolvedName,
+          role: resolvedRole,
+          department: entry.collaborator?.department ?? matchedCollab?.department,
+        },
+        bank_name: bankName,
+        account_number_last4: accountLast4,
+        account_number: accountNumber,
+        routing_number: routingNumber,
+        ach_trace_number: `RUN-${runIdStr}-ENT-${entryIdStr}`,
+        payment_method: 'ACH',
+        net_amount: parseMonetaryValue(entry.net_total),
+        status: derivedStatus,
+        disbursed_at: isRunPaid
+          ? (payrollRun?.updated_at ?? payrollRun?.approved_at ?? entry.updated_at ?? null)
+          : null,
+        created_at: entry.created_at,
+        updated_at: entry.updated_at,
+      });
+    });
 };
 
 /**
@@ -4431,6 +4549,169 @@ export const downloadDisbursementsBankReportCsv = (
     document.body.removeChild(link);
   }
   return csvContent;
+};
+
+// ── Backend v1 Payroll Module API Clients ──────────────────────────────────
+
+/**
+ * Converts verified collaborator time entries into active PayrollEntry records
+ * via POST /api/v1/payroll/time-sync/convert.
+ */
+export const convertPayrollTimeSyncApi = async (
+  payload: ConvertTimeSyncDto,
+): Promise<ConvertTimeSyncDataDto> => {
+  const response = await apiRequest<{ data?: ConvertTimeSyncDataDto } | ConvertTimeSyncDataDto>(
+    '/v1/payroll/time-sync/convert',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        payroll_run_id: Number(payload.payroll_run_id),
+        merchant_id: Number(payload.merchant_id),
+        time_entry_ids: payload.time_entry_ids.map(Number),
+      }),
+    },
+    'Failed to convert verified time entries into payroll entries.',
+  );
+
+  if (response && typeof response === 'object' && 'data' in response && response.data) {
+    return response.data;
+  }
+  return response as ConvertTimeSyncDataDto;
+};
+
+/**
+ * Synchronizes POS TipAllocation and payroll TipSettlement records into
+ * PayrollEntry.tips_amount inside a backend transaction via POST /api/v1/payroll/tips/sync.
+ */
+export const syncPayrollTipsApi = async (
+  payload: SyncPayrollTipsDto,
+): Promise<SyncPayrollTipsDataDto> => {
+  const body: Record<string, unknown> = {
+    payroll_run_id: Number(payload.payroll_run_id),
+    override_existing: Boolean(payload.override_existing ?? false),
+  };
+  if (payload.shift_id !== undefined && Number.isFinite(Number(payload.shift_id))) {
+    body.shift_id = Number(payload.shift_id);
+  }
+
+  const response = await apiRequest<{ data?: SyncPayrollTipsDataDto } | SyncPayrollTipsDataDto>(
+    '/v1/payroll/tips/sync',
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+    },
+    'Failed to synchronize POS tips into payroll entries.',
+  );
+
+  if (response && typeof response === 'object' && 'data' in response && response.data) {
+    return response.data;
+  }
+  return response as SyncPayrollTipsDataDto;
+};
+
+const getAchFormatExtension = (format: AchBankRoutingFormat): string => {
+  if (format === 'CSV') return 'csv';
+  if (format === 'ISO20022') return 'xml';
+  return 'ach';
+};
+
+const extractFilenameFromContentDisposition = (header: string | null): string | null => {
+  if (!header) return null;
+  const utf8Match = header.match(/filename\*=UTF-8''([^;\n]+)/i);
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1].trim());
+    } catch {
+      return utf8Match[1].trim();
+    }
+  }
+  const plainMatch = header.match(/filename="?([^";\n]+)"?/i);
+  return plainMatch?.[1]?.trim() || null;
+};
+
+/**
+ * Generates an official ACH banking disbursement file stream (NACHA, CSV, or ISO20022)
+ * via POST /api/v1/payroll/disbursements/ach-file.
+ * The backend validates that PayrollRun is strictly APPROVED (403 otherwise),
+ * logs an immutable SHA-256 disbursement tracking record, and atomically marks PayrollRun PAID.
+ */
+export const generatePayrollAchFileApi = async (
+  payload: GenerateAchFileDto,
+  triggerBrowserDownload = true,
+): Promise<GeneratedAchFileResponse> => {
+  const format: AchBankRoutingFormat = payload.bank_routing_format;
+  const acceptHeader =
+    format === 'CSV'
+      ? 'text/csv, application/json'
+      : format === 'ISO20022'
+        ? 'application/xml, application/json'
+        : 'text/plain, application/json';
+
+  const response = await fetch(`${API_BASE}/v1/payroll/disbursements/ach-file`, {
+    method: 'POST',
+    headers: {
+      ...authHeaders(true),
+      Accept: acceptHeader,
+    },
+    body: JSON.stringify({
+      payroll_run_id: Number(payload.payroll_run_id),
+      bank_routing_format: format,
+    }),
+  });
+
+  if (response.status === 401) {
+    redirectToLogin();
+    throw new ApiError('Unauthorized', 401);
+  }
+
+  if (!response.ok) {
+    const { message, code, details } = await getApiErrorDetails(
+      response,
+      'Failed to generate ACH banking disbursement file.',
+    );
+    throw new ApiError(message, response.status, code, details);
+  }
+
+  const content = await response.text();
+  const contentType =
+    response.headers.get('content-type') ||
+    (format === 'CSV'
+      ? 'text/csv'
+      : format === 'ISO20022'
+        ? 'application/xml'
+        : 'text/plain');
+
+  const ext = getAchFormatExtension(format);
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  const filename =
+    extractFilenameFromContentDisposition(response.headers.get('content-disposition')) ||
+    `payroll_run_${payload.payroll_run_id}_${format.toLowerCase()}_${dateStamp}.${ext}`;
+
+  const checksum =
+    response.headers.get('x-content-sha256') ??
+    response.headers.get('x-checksum-sha256') ??
+    response.headers.get('x-disbursement-checksum') ??
+    null;
+
+  if (triggerBrowserDownload && typeof document !== 'undefined') {
+    const mime = contentType.split(';')[0].trim() || 'text/plain';
+    const encodedUri = `data:${mime};charset=utf-8,${encodeURIComponent(content)}`;
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', filename);
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+
+  return {
+    content,
+    filename,
+    format,
+    contentType,
+    checksum,
+  };
 };
 
 

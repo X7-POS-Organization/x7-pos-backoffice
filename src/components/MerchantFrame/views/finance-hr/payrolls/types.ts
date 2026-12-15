@@ -1480,6 +1480,89 @@ export interface PayrollDisbursementsQuickLaunchProps {
   children?: React.ReactNode;
 }
 
+// ── Backend v1 Payroll Integration DTOs ────────────────────────────────────
+
+export type AchBankRoutingFormat = 'NACHA' | 'CSV' | 'ISO20022';
+
+export interface ConvertTimeSyncDto {
+  payroll_run_id: number;
+  merchant_id: number;
+  time_entry_ids: number[];
+}
+
+export interface ConvertTimeSyncSummaryDto {
+  time_entries_processed: number;
+  payroll_entries_created: number;
+  payroll_entries_updated: number;
+  total_regular_hours: number;
+  total_overtime_hours: number;
+  total_double_overtime_hours: number;
+  total_base_pay: number;
+  total_overtime_pay: number;
+  total_double_overtime_pay: number;
+}
+
+export interface ConvertTimeSyncDataDto {
+  payroll_run_id: number;
+  merchant_id: number;
+  processed_time_entry_ids: number[];
+  payroll_entries: PayrollEntry[];
+  summary: ConvertTimeSyncSummaryDto;
+}
+
+export interface SyncPayrollTipsDto {
+  payroll_run_id: number;
+  shift_id?: number;
+  override_existing?: boolean;
+}
+
+export interface SyncPayrollTipsSkippedEntryDto {
+  payroll_entry_id: number;
+  collaborator_id: number;
+  existing_tips_amount: number;
+  aggregated_tips_amount: number;
+  reason: string;
+}
+
+export interface SyncPayrollTipsSummaryDto {
+  allocations_processed: number;
+  settlements_processed: number;
+  entries_updated: number;
+  entries_skipped: number;
+  unmatched_collaborator_ids: number[];
+  total_tips_synced: number;
+}
+
+export interface SyncPayrollTipsAuditDto {
+  audit_log_id: number;
+  executed_by_user_id: number;
+  executed_at: string;
+}
+
+export interface SyncPayrollTipsDataDto {
+  payroll_run_id: number;
+  merchant_id: number;
+  shift_id: number | null;
+  override_existing: boolean;
+  updated_entries: PayrollEntry[];
+  skipped_entries: SyncPayrollTipsSkippedEntryDto[];
+  summary: SyncPayrollTipsSummaryDto;
+  audit: SyncPayrollTipsAuditDto;
+}
+
+export interface GenerateAchFileDto {
+  payroll_run_id: number;
+  bank_routing_format: AchBankRoutingFormat;
+}
+
+export interface GeneratedAchFileResponse {
+  content: string;
+  filename: string;
+  format: AchBankRoutingFormat;
+  contentType: string;
+  checksum?: string | null;
+}
+
 
 
 
