@@ -131,6 +131,11 @@ import { MarketingAutomationsView } from '@/components/MerchantFrame/views/growt
 import { MarketingCampaignAudienceView } from '@/components/MerchantFrame/views/growth/marketing/MarketingCampaignAudienceView';
 import { LoyaltyCustomersView } from '@/components/MerchantFrame/views/growth/loyalty/LoyaltyCustomersView';
 import { LoyaltyCouponsView } from '@/components/MerchantFrame/views/growth/loyalty/LoyaltyCouponsView';
+import { LoyaltyPointTransactionsView } from '@/components/MerchantFrame/views/growth/loyalty/LoyaltyPointTransactionsView';
+import { LoyaltyRedemptionsView } from '@/components/MerchantFrame/views/growth/loyalty/LoyaltyRedemptionsView';
+import { LoyaltyProgramsView } from '@/components/MerchantFrame/views/growth/loyalty/LoyaltyProgramsView';
+import { LoyaltyRewardsView } from '@/components/MerchantFrame/views/growth/loyalty/LoyaltyRewardsView';
+import { LoyaltyRewardsRedemptionsView } from '@/components/MerchantFrame/views/growth/loyalty/LoyaltyRewardsRedemptionsView';
 import { TimeEntriesView as HrTimeEntriesView } from '@/modules/finance-hr/hr/views/TimeEntriesView';
 import { ContractsView } from '@/modules/finance-hr/hr/views/ContractsView';
 import { ReservationsView } from '@/modules/restaurant-operations/reservations/views/ReservationsView';
@@ -694,6 +699,51 @@ view(['loyalty-customers', '/growth/loyalty/customers', '/app/loyalty-system/loy
 view(['loyalty-coupons', 'coupons', '/growth/loyalty/coupons', '/app/loyalty-system/loyalty-coupons'], (ctx) => (
   <LoyaltyCouponsView onNavigate={ctx.onNavigate} />
 ));
+view(
+  [
+    'loyalty-point-transactions',
+    'point-transactions',
+    '/growth/loyalty/point-transactions',
+    '/app/loyalty-system/loyalty-point-transactions',
+  ],
+  (ctx) => <LoyaltyPointTransactionsView onNavigate={ctx.onNavigate} />,
+);
+view(
+  [
+    'loyalty-redemptions',
+    'redemptions',
+    '/growth/loyalty/redemptions',
+    '/app/loyalty-system/loyalty-redemptions',
+  ],
+  (ctx) => <LoyaltyRedemptionsView onNavigate={ctx.onNavigate} />,
+);
+view(
+  [
+    'loyalty-programs',
+    'programs',
+    '/growth/loyalty/programs',
+    '/app/loyalty-system/loyalty-programs',
+  ],
+  (ctx) => <LoyaltyProgramsView onNavigate={ctx.onNavigate} />,
+);
+view(
+  [
+    'loyalty-rewards',
+    'rewards',
+    '/growth/loyalty/rewards',
+    '/app/loyalty-system/loyalty-rewards',
+  ],
+  (ctx) => <LoyaltyRewardsView onNavigate={ctx.onNavigate} />,
+);
+view(
+  [
+    'loyalty-rewards-redemptions',
+    'rewards-redemptions',
+    '/growth/loyalty/rewards-redemptions',
+    '/app/loyalty-system/loyalty-rewards-redemptions',
+  ],
+  (ctx) => <LoyaltyRewardsRedemptionsView onNavigate={ctx.onNavigate} />,
+);
 
 /** Pestañas con vista propia (para tests y para saber si una pestaña está implementada). */
 export const REGISTERED_VIEW_TABS: readonly string[] = [...VIEWS.keys()];

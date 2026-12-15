@@ -239,6 +239,21 @@ export function downloadLoyaltyCustomersCsv(
   return csvContent;
 }
 
+export const LOYALTY_NAV_TAB_TO_MERCHANT_VIEW: Record<
+  LoyaltySubModuleId,
+  string
+> = {
+  [LoyaltySubModuleId.CUSTOMERS]: 'loyalty-customers',
+  [LoyaltySubModuleId.COUPONS]: 'loyalty-coupons',
+  [LoyaltySubModuleId.POINT_TRANSACTIONS]: 'loyalty-point-transactions',
+  [LoyaltySubModuleId.REDEMPTIONS]: 'loyalty-redemptions',
+  [LoyaltySubModuleId.PROGRAMS]: 'loyalty-programs',
+  [LoyaltySubModuleId.REWARDS]: 'loyalty-rewards',
+  [LoyaltySubModuleId.REWARDS_REDEMPTIONS]: 'loyalty-rewards-redemptions',
+  [LoyaltySubModuleId.TIERS]: 'loyalty-tiers',
+  [LoyaltySubModuleId.ANALYTICS]: 'loyalty-system-hub',
+};
+
 export const DEFAULT_LOYALTY_NAV_ITEMS: LoyaltyNavHubItem[] = [
   {
     id: LoyaltySubModuleId.CUSTOMERS,
@@ -260,7 +275,7 @@ export const DEFAULT_LOYALTY_NAV_ITEMS: LoyaltyNavHubItem[] = [
   },
   {
     id: LoyaltySubModuleId.REDEMPTIONS,
-    label: 'Redemptions',
+    label: 'Point Redemptions',
     icon: 'redeem',
     path: '/growth/loyalty/redemptions',
   },
@@ -272,9 +287,15 @@ export const DEFAULT_LOYALTY_NAV_ITEMS: LoyaltyNavHubItem[] = [
   },
   {
     id: LoyaltySubModuleId.REWARDS,
-    label: 'Rewards',
+    label: 'Loyalty Rewards',
     icon: 'card_giftcard',
     path: '/growth/loyalty/rewards',
+  },
+  {
+    id: LoyaltySubModuleId.REWARDS_REDEMPTIONS,
+    label: 'Loyalty Rewards Redemptions',
+    icon: 'savings',
+    path: '/growth/loyalty/rewards-redemptions',
   },
   {
     id: LoyaltySubModuleId.TIERS,
@@ -304,6 +325,9 @@ export function resolveActiveLoyaltyTab(
   if (route.includes('coupon')) return LoyaltySubModuleId.COUPONS;
   if (route.includes('point-transaction') || route.includes('transactions')) {
     return LoyaltySubModuleId.POINT_TRANSACTIONS;
+  }
+  if (route.includes('rewards-redemption')) {
+    return LoyaltySubModuleId.REWARDS_REDEMPTIONS;
   }
   if (route.includes('redemption')) return LoyaltySubModuleId.REDEMPTIONS;
   if (route.includes('program')) return LoyaltySubModuleId.PROGRAMS;

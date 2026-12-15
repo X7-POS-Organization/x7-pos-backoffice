@@ -17,6 +17,7 @@ import { LoyaltyNavHub } from './LoyaltyNavHub';
 import { RegisterLoyaltyCustomerModal } from './RegisterLoyaltyCustomerModal';
 import { BulkAdjustPointsModal } from './BulkAdjustPointsModal';
 import {
+  LOYALTY_NAV_TAB_TO_MERCHANT_VIEW,
   filterLoyaltyCustomers,
   getLoyaltyCustomerLifetimePoints,
   isLoyaltyCustomerActive,
@@ -29,17 +30,6 @@ interface BackendTierRecord {
   loyalty_program_id?: number;
   loyaltyProgram?: { id: number } | null;
 }
-
-const NAV_TAB_TO_MERCHANT_VIEW: Record<LoyaltySubModuleId, string> = {
-  [LoyaltySubModuleId.CUSTOMERS]: 'loyalty-customers',
-  [LoyaltySubModuleId.COUPONS]: 'loyalty-coupons',
-  [LoyaltySubModuleId.POINT_TRANSACTIONS]: 'loyalty-point-transactions',
-  [LoyaltySubModuleId.REDEMPTIONS]: 'loyalty-rewards-redemptions',
-  [LoyaltySubModuleId.PROGRAMS]: 'loyalty-programs',
-  [LoyaltySubModuleId.REWARDS]: 'loyalty-rewards',
-  [LoyaltySubModuleId.TIERS]: 'loyalty-tiers',
-  [LoyaltySubModuleId.ANALYTICS]: 'loyalty-system-hub',
-};
 
 export interface LoyaltyCustomersViewProps {
   onNavigate?: (view: string) => void;
@@ -74,7 +64,7 @@ export const LoyaltyCustomersView: React.FC<LoyaltyCustomersViewProps> = ({
     setIsLoading(true);
     try {
       const response = await getWithFallback<MaybeEnvelopedList<LoyaltyCustomer>>(
-        ['/v1/loyalty-customers', '/loyalty-customers'],
+        ['/loyalty-customers'],
         'Failed to load loyalty customers.',
       );
       setCustomers(unwrapList(response));
@@ -90,7 +80,7 @@ export const LoyaltyCustomersView: React.FC<LoyaltyCustomersViewProps> = ({
   }, [hydrateCustomers]);
 
   const handleNavHubChange = (id: LoyaltySubModuleId) => {
-    const viewKey = NAV_TAB_TO_MERCHANT_VIEW[id];
+    const viewKey = LOYALTY_NAV_TAB_TO_MERCHANT_VIEW[id];
     onNavigate?.(viewKey);
   };
 

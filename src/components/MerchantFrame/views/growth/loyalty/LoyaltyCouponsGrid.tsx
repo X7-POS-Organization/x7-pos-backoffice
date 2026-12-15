@@ -15,10 +15,7 @@ import {
   type ColumnOption,
   type TableDensity,
 } from '@/shared/components/TableOptionsMenu';
-import {
-  getDensityPadding,
-  useTablePagination,
-} from '@/shared/components/tableOptionsHelpers';
+import { useTablePagination } from '@/shared/components/tableOptionsHelpers';
 import { SideDrawer } from '@/shared/components/SideDrawer';
 import { AppModal } from '@/shared/components/AppModal';
 import {
@@ -123,7 +120,7 @@ export const LoyaltyCouponsGrid: React.FC<LoyaltyCouponsGridProps> = ({
     setError(null);
     try {
       const response = await getWithFallback<MaybeEnvelopedList<LoyaltyCoupon>>(
-        ['/v1/loyalty-coupons', '/loyalty-coupons'],
+        ['/loyalty-coupons'],
         'Failed to retrieve loyalty coupons.',
       );
       const list = unwrapList(response);
@@ -170,7 +167,12 @@ export const LoyaltyCouponsGrid: React.FC<LoyaltyCouponsGridProps> = ({
   } = useTablePagination(filteredCoupons, initialPageSize);
 
   const activeLoading = propIsLoading ?? loading;
-  const densityPadding = getDensityPadding(rowDensity);
+  const cellPadding =
+    rowDensity === 'compact'
+      ? 'py-2 px-3'
+      : rowDensity === 'spacious'
+      ? 'py-4 px-3'
+      : 'py-3 px-3';
 
   const visibleColumnCount = useMemo(() => {
     const baseCount = COUPON_GRID_COLUMNS.filter(
@@ -394,12 +396,26 @@ export const LoyaltyCouponsGrid: React.FC<LoyaltyCouponsGridProps> = ({
         </div>
       )}
 
-      <div className="w-full overflow-x-auto">
-        <table className="w-full border-collapse text-left">
+      <div className="w-full">
+        <table className="w-full table-fixed border-collapse text-left">
+          <colgroup>
+            {onSelectionChange && <col className="w-10" />}
+            {visibleColumns.code !== false && <col className="w-[13%]" />}
+            {visibleColumns.customerId !== false && <col className="w-[16%]" />}
+            {visibleColumns.reward !== false && <col className="w-[14%]" />}
+            {visibleColumns.discountValue !== false && (
+              <col className="w-[10%]" />
+            )}
+            {visibleColumns.status !== false && <col className="w-[10%]" />}
+            {visibleColumns.expiresAt !== false && <col className="w-[10%]" />}
+            {visibleColumns.redeemedAt !== false && <col className="w-[10%]" />}
+            {visibleColumns.orderId !== false && <col className="w-[9%]" />}
+            {visibleColumns.actions !== false && <col className="w-[8%]" />}
+          </colgroup>
           <thead>
             <tr className="bg-[#ece8e0] border-b border-[#e8e2d8] text-[11px] font-bold uppercase tracking-wider text-[#5f5e5e]">
               {onSelectionChange && (
-                <th className="py-3 px-4 w-10">
+                <th className="py-3 px-3 w-10 align-middle">
                   <input
                     type="checkbox"
                     checked={allVisibleSelected}
@@ -410,33 +426,33 @@ export const LoyaltyCouponsGrid: React.FC<LoyaltyCouponsGridProps> = ({
                 </th>
               )}
               {visibleColumns.code !== false && (
-                <th className="py-3 px-4 whitespace-nowrap">Code</th>
+                <th className="py-3 px-3 align-middle">Code</th>
               )}
               {visibleColumns.customerId !== false && (
-                <th className="py-3 px-4 whitespace-nowrap">Customer</th>
+                <th className="py-3 px-3 align-middle">Customer</th>
               )}
               {visibleColumns.reward !== false && (
-                <th className="py-3 px-4 whitespace-nowrap">Reward</th>
+                <th className="py-3 px-3 align-middle">Reward</th>
               )}
               {visibleColumns.discountValue !== false && (
-                <th className="py-3 px-4 whitespace-nowrap text-right">
+                <th className="py-3 px-3 align-middle text-right">
                   Discount Value
                 </th>
               )}
               {visibleColumns.status !== false && (
-                <th className="py-3 px-4 whitespace-nowrap text-center">Status</th>
+                <th className="py-3 px-3 align-middle text-center">Status</th>
               )}
               {visibleColumns.expiresAt !== false && (
-                <th className="py-3 px-4 whitespace-nowrap">Expiration</th>
+                <th className="py-3 px-3 align-middle">Expiration</th>
               )}
               {visibleColumns.redeemedAt !== false && (
-                <th className="py-3 px-4 whitespace-nowrap">Redemption Date</th>
+                <th className="py-3 px-3 align-middle">Redemption Date</th>
               )}
               {visibleColumns.orderId !== false && (
-                <th className="py-3 px-4 whitespace-nowrap">Order</th>
+                <th className="py-3 px-3 align-middle">Order</th>
               )}
               {visibleColumns.actions !== false && (
-                <th className="py-3 px-4 whitespace-nowrap text-center">Actions</th>
+                <th className="py-3 px-3 align-middle text-center">Actions</th>
               )}
             </tr>
           </thead>
@@ -492,7 +508,7 @@ export const LoyaltyCouponsGrid: React.FC<LoyaltyCouponsGridProps> = ({
                   >
                     {onSelectionChange && (
                       <td
-                        className="py-3 px-4"
+                        className="py-3 px-3 align-middle"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <input
@@ -506,22 +522,22 @@ export const LoyaltyCouponsGrid: React.FC<LoyaltyCouponsGridProps> = ({
                     )}
 
                     {visibleColumns.code !== false && (
-                      <td className={`${densityPadding} whitespace-nowrap`}>
-                        <span className="font-mono font-bold text-[#1d1c17] bg-[#f2ede5] border border-[#e8e2d8] px-2 py-0.5 rounded">
+                      <td className={`${cellPadding} align-middle break-words`}>
+                        <span className="inline-block max-w-full break-all font-mono font-bold text-[#1d1c17] bg-[#f2ede5] border border-[#e8e2d8] px-2 py-0.5 rounded">
                           {coupon.code}
                         </span>
                       </td>
                     )}
 
                     {visibleColumns.customerId !== false && (
-                      <td className={`${densityPadding} whitespace-nowrap`}>
+                      <td className={`${cellPadding} align-middle break-words`}>
                         <div className="flex flex-col">
-                          <span className="font-bold text-[#1d1c17]">
+                          <span className="font-bold text-[#1d1c17] break-words">
                             {coupon.loyaltyCustomer?.customer?.name ||
                               (customerId ? `Member ${customerId}` : '—')}
                           </span>
                           {coupon.loyaltyCustomer?.customer?.email && (
-                            <span className="text-[11px] text-[#5f5e5e]">
+                            <span className="text-[11px] text-[#5f5e5e] break-all">
                               {coupon.loyaltyCustomer.customer.email}
                             </span>
                           )}
@@ -530,14 +546,16 @@ export const LoyaltyCouponsGrid: React.FC<LoyaltyCouponsGridProps> = ({
                     )}
 
                     {visibleColumns.reward !== false && (
-                      <td className={`${densityPadding} whitespace-nowrap font-semibold`}>
+                      <td
+                        className={`${cellPadding} align-middle break-words font-semibold`}
+                      >
                         {getCouponRewardName(coupon)}
                       </td>
                     )}
 
                     {visibleColumns.discountValue !== false && (
                       <td
-                        className={`${densityPadding} whitespace-nowrap text-right font-mono font-bold text-[#ae001a] tabular-nums`}
+                        className={`${cellPadding} align-middle break-words text-right font-mono font-bold text-[#ae001a] tabular-nums`}
                       >
                         {formatCouponCurrency(
                           getCouponDiscountValue(coupon),
@@ -548,11 +566,11 @@ export const LoyaltyCouponsGrid: React.FC<LoyaltyCouponsGridProps> = ({
 
                     {visibleColumns.status !== false && (
                       <td
-                        className={`${densityPadding} whitespace-nowrap text-center`}
+                        className={`${cellPadding} align-middle break-words text-center`}
                       >
                         <span
                           data-testid={`loyalty-coupon-status-${coupon.id}`}
-                          className={`inline-block px-2.5 py-0.5 text-[10px] font-bold rounded uppercase tracking-wider ${getCouponStatusBadgeClasses(
+                          className={`inline-block px-2 py-0.5 text-[10px] font-bold rounded uppercase tracking-wider ${getCouponStatusBadgeClasses(
                             coupon.status,
                           )}`}
                         >
@@ -563,7 +581,7 @@ export const LoyaltyCouponsGrid: React.FC<LoyaltyCouponsGridProps> = ({
 
                     {visibleColumns.expiresAt !== false && (
                       <td
-                        className={`${densityPadding} whitespace-nowrap text-[#5f5e5e]`}
+                        className={`${cellPadding} align-middle break-words text-[#5f5e5e]`}
                       >
                         {formatCouponDate(getCouponExpiresAt(coupon))}
                       </td>
@@ -571,7 +589,7 @@ export const LoyaltyCouponsGrid: React.FC<LoyaltyCouponsGridProps> = ({
 
                     {visibleColumns.redeemedAt !== false && (
                       <td
-                        className={`${densityPadding} whitespace-nowrap text-[#5f5e5e]`}
+                        className={`${cellPadding} align-middle break-words text-[#5f5e5e]`}
                       >
                         {formatCouponDate(getCouponRedeemedAt(coupon))}
                       </td>
@@ -579,7 +597,7 @@ export const LoyaltyCouponsGrid: React.FC<LoyaltyCouponsGridProps> = ({
 
                     {visibleColumns.orderId !== false && (
                       <td
-                        className={`${densityPadding} whitespace-nowrap`}
+                        className={`${cellPadding} align-middle break-words`}
                         onClick={(e) => e.stopPropagation()}
                       >
                         {orderId !== null ? (
@@ -608,10 +626,10 @@ export const LoyaltyCouponsGrid: React.FC<LoyaltyCouponsGridProps> = ({
 
                     {visibleColumns.actions !== false && (
                       <td
-                        className={`${densityPadding} whitespace-nowrap text-center`}
+                        className={`${cellPadding} align-middle text-center`}
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <div className="flex justify-center gap-3">
+                        <div className="flex flex-wrap justify-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => handleInspect(coupon)}
