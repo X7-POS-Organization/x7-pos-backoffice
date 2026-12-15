@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useId, useState } from 'react';
 import type {
-  AchBatchGenerationResult,
+  AchBankRoutingFormat,
   CanonicalTransferStatus,
   MappedPayrollDisbursementRow,
   PayrollDisbursement,
@@ -12,9 +12,15 @@ import { PayrollDisbursementsGrid } from './PayrollDisbursementsGrid';
 import { PayrollDisbursementsQuickLaunch } from './PayrollDisbursementsQuickLaunch';
 import { PayrollNavHub } from './PayrollNavHub';
 import {
+  buildDisbursementsFromPayrollData,
+  classifyPayrollDisbursementStatus,
+  formatPayrollDate,
+  generatePayrollAchFileApi,
+  isPayrollEntrySoftDeleted,
   normalizePayrollDisbursementRecord,
   normalizePayrollRunRecord,
   persistPayrollRunStatus,
+  type CollaboratorDirectoryRecord,
 } from './payroll-entries-helpers';
 import { apiRequest, unwrapList, type MaybeEnvelopedList } from '@/shared/api/http';
 
@@ -32,7 +38,7 @@ export interface PayrollDisbursementsViewProps {
 
 export const PayrollDisbursementsView: React.FC<PayrollDisbursementsViewProps> = ({
   onNavigate,
-  payrollRunId = 1,
+  payrollRunId,
   periodStart,
   periodEnd,
   payrollCycleLabel,
@@ -41,10 +47,18 @@ export const PayrollDisbursementsView: React.FC<PayrollDisbursementsViewProps> =
   initialPayrollEntries,
   currency = 'USD',
 }) => {
-  const [payrollRun, setPayrollRun] = useState<PayrollRun | undefined>(initialPayrollRun);
-  const [activeRunId, setActiveRunId] = useState<string | number>(
+  const runSelectorId = useId();
+  const formatSelectorId = useId();
+  const [availableRuns, setAvailableRuns] = useState<PayrollRun[]>(() =>
+    initialPayrollRun ? [normalizePayrollRunRecord(initialPayrollRun)] : [],
+  );
+  const [payrollRun, setPayrollRun] = useState<PayrollRun | undefined>(
+    initialPayrollRun ? normalizePayrollRunRecord(initialPayrollRun) : undefined,
+  );
+  const [activeRunId, setActiveRunId] = useState<string | number | undefined>(
     initialPayrollRun?.id ?? payrollRunId,
   );
+  const [bankRoutingFormat, setBankRoutingFormat] = useState<AchBankRoutingFormat>('NACHA');
   const [disbursements, setDisbursements] = useState<PayrollDisbursement[]>(() =>
     (initialDisbursements ?? []).map(normalizePayrollDisbursementRecord),
   );
@@ -64,79 +78,130 @@ export const PayrollDisbursementsView: React.FC<PayrollDisbursementsViewProps> =
     setTimeout(() => setStatusNotice(null), 4500);
   };
 
-  const hydrateData = useCallback(async () => {
-    setIsLoading(true);
-    setErrorNotice(null);
-    try {
-      const [runsRes, entriesRes, disbRes] = await Promise.allSettled([
-        apiRequest<MaybeEnvelopedList<PayrollRun>>(
+  /**
+   * Hydrates real disbursement rows from existing backend modules:
+   * 1. GET /payroll-runs?limit=100 (resolves active run & cycle selector)
+   * 2. GET /payroll-entries?payroll_run_id={id}&limit=100 (employee net_total records)
+   * 3. GET /collaborators?limit=100 (employee names, roles & HR metadata)
+   */
+  const hydrateData = useCallback(
+    async (requestedRunId?: string | number) => {
+      setIsLoading(true);
+      setErrorNotice(null);
+      try {
+        // Step 1: Load real payroll runs so we always query the exact active run ID
+        const runsRes = await apiRequest<MaybeEnvelopedList<PayrollRun>>(
           '/payroll-runs?limit=100',
           { method: 'GET' },
           'Failed to load payroll runs.',
-        ),
-        apiRequest<MaybeEnvelopedList<PayrollEntry>>(
-          `/payroll-entries?payroll_run_id=${encodeURIComponent(payrollRunId)}&limit=100`,
-          { method: 'GET' },
-          'Failed to load payroll entries.',
-        ).catch(() =>
-          apiRequest<MaybeEnvelopedList<PayrollEntry>>(
-            '/payroll-entries?limit=100',
-            { method: 'GET' },
-            'Failed to load payroll entries.',
-          ),
-        ),
-        apiRequest<MaybeEnvelopedList<PayrollDisbursement>>(
-          `/payroll-disbursements?payroll_run_id=${encodeURIComponent(payrollRunId)}&limit=100`,
-          { method: 'GET' },
-          'Failed to load payroll disbursements.',
-        ),
-      ]);
+        );
+        const runs = unwrapList(runsRes).map(normalizePayrollRunRecord);
+        setAvailableRuns(runs);
 
-      let resolvedRun: PayrollRun | undefined;
-      if (runsRes.status === 'fulfilled') {
-        const runs = unwrapList(runsRes.value).map(normalizePayrollRunRecord);
+        const targetId = requestedRunId ?? payrollRunId;
+        let resolvedRun: PayrollRun | undefined;
         if (runs.length > 0) {
-          const matched = runs.find((r) => String(r.id) === String(payrollRunId));
+          const matched =
+            targetId !== undefined
+              ? runs.find((r) => String(r.id) === String(targetId))
+              : undefined;
           const latestApprovedOrPaid = runs.find((r) => {
             const st = String(r.status ?? '').toUpperCase();
             return st === 'APPROVED' || st === 'PAID';
           });
           resolvedRun = matched ?? latestApprovedOrPaid ?? runs[0];
-          if (resolvedRun) {
-            setPayrollRun(resolvedRun);
-            setActiveRunId(resolvedRun.id);
+          setPayrollRun(resolvedRun);
+          setActiveRunId(resolvedRun.id);
+        } else {
+          setPayrollRun(undefined);
+          setActiveRunId(targetId);
+        }
+
+        const effectiveRunId = resolvedRun?.id ?? targetId;
+
+        // Step 2: Load real PayrollEntries for the active run + Collaborators directory
+        const entriesPath =
+          effectiveRunId !== undefined && effectiveRunId !== ''
+            ? `/payroll-entries?payroll_run_id=${encodeURIComponent(effectiveRunId)}&limit=100`
+            : '/payroll-entries?limit=100';
+
+        const [entriesRes, collabsRes] = await Promise.allSettled([
+          apiRequest<MaybeEnvelopedList<PayrollEntry>>(
+            entriesPath,
+            { method: 'GET' },
+            'Failed to load payroll entries.',
+          ).catch(() =>
+            apiRequest<MaybeEnvelopedList<PayrollEntry>>(
+              '/payroll-entries?limit=100',
+              { method: 'GET' },
+              'Failed to load payroll entries.',
+            ),
+          ),
+          apiRequest<MaybeEnvelopedList<CollaboratorDirectoryRecord>>(
+            '/collaborators?limit=100',
+            { method: 'GET' },
+            'Failed to load collaborators directory.',
+          ),
+        ]);
+
+        const collaborators: CollaboratorDirectoryRecord[] =
+          collabsRes.status === 'fulfilled' ? unwrapList(collabsRes.value) : [];
+
+        let loadedEntries: PayrollEntry[] = [];
+        if (entriesRes.status === 'fulfilled') {
+          const rawEntries = unwrapList(entriesRes.value).filter(
+            (item) =>
+              item &&
+              !isPayrollEntrySoftDeleted(item) &&
+              ('base_pay' in item || 'gross_total' in item || 'net_total' in item),
+          );
+
+          // If fallback returned entries across multiple runs, scope strictly to effectiveRunId
+          if (effectiveRunId !== undefined && effectiveRunId !== '') {
+            const scoped = rawEntries.filter((entry) => {
+              const nestedRun = entry.payroll_run as { id?: string | number } | undefined;
+              const entryRunId = entry.payroll_run_id ?? entry.payrollRunId ?? nestedRun?.id;
+              return entryRunId === undefined || String(entryRunId) === String(effectiveRunId);
+            });
+            loadedEntries = scoped;
+          } else {
+            loadedEntries = rawEntries;
           }
         }
-      }
 
-      let loadedEntries: PayrollEntry[] = [];
-      if (entriesRes.status === 'fulfilled') {
-        loadedEntries = unwrapList(entriesRes.value).filter(
-          (item) => item && ('base_pay' in item || 'gross_total' in item || 'net_total' in item),
-        );
         setPayrollEntries(loadedEntries);
-      }
+        setSelectedRowIds([]);
 
-      if (disbRes.status === 'fulfilled') {
-        const normalized = unwrapList(disbRes.value).map(normalizePayrollDisbursementRecord);
-        setDisbursements(normalized);
-      } else {
-        setDisbursements([]);
+        const mappedDisbursements = buildDisbursementsFromPayrollData(
+          loadedEntries,
+          resolvedRun,
+          collaborators,
+        );
+        setDisbursements(mappedDisbursements);
+      } catch (err) {
+        setErrorNotice(
+          err instanceof Error
+            ? err.message
+            : 'Unable to load payroll runs and entries from backend.',
+        );
+      } finally {
+        setIsLoading(false);
       }
-    } catch (err) {
-      setErrorNotice(
-        err instanceof Error ? err.message : 'Unable to load payroll bank disbursements.',
-      );
-    } finally {
-      setIsLoading(false);
-    }
-  }, [payrollRunId]);
+    },
+    [payrollRunId],
+  );
 
   useEffect(() => {
     if (initialDisbursements === undefined) {
       void hydrateData();
     }
   }, [initialDisbursements, hydrateData]);
+
+  const handleRunSelectionChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const nextRunId = e.target.value;
+    if (!nextRunId) return;
+    void hydrateData(nextRunId);
+  };
 
   const handleSelectDisbursement = (row: MappedPayrollDisbursementRow) => {
     setSelectedRowIds((prev) =>
@@ -146,21 +211,97 @@ export const PayrollDisbursementsView: React.FC<PayrollDisbursementsViewProps> =
     );
   };
 
-  const handleBatchGenerated = (result: AchBatchGenerationResult) => {
-    showNotice(
-      `Generated ACH batch ${result.batchId} (${result.filename}) covering ${result.recordCount} transfers.`,
-    );
+  // Executes official POST /api/v1/payroll/disbursements/ach-file:
+  // validates PayrollRun is APPROVED, streams NACHA/CSV/ISO20022 file, records SHA-256 log, and transitions run -> PAID atomically
+  const executeBackendAchFileGeneration = async (): Promise<{
+    achContent: string;
+    filename: string;
+    disbursements: PayrollDisbursement[];
+  }> => {
+    setErrorNotice(null);
+    const numericRunId = Number(activeRunId ?? payrollRun?.id);
+    if (!Number.isFinite(numericRunId) || numericRunId <= 0) {
+      const msg = 'Select a valid approved payroll run before generating an ACH file.';
+      setErrorNotice(msg);
+      throw new Error(msg);
+    }
+
+    try {
+      const fileResult = await generatePayrollAchFileApi({
+        payroll_run_id: numericRunId,
+        bank_routing_format: bankRoutingFormat,
+      });
+
+      const nowIso = new Date().toISOString();
+      const updatedDisbursements = disbursements.map((item) => {
+        if (item.deleted_at || classifyPayrollDisbursementStatus(item.status) === 'CANCELLED') {
+          return item;
+        }
+        return {
+          ...item,
+          status: 'SUCCESSFUL',
+          disbursed_at: item.disbursed_at ?? nowIso,
+          updated_at: nowIso,
+        };
+      });
+
+      setDisbursements(updatedDisbursements);
+      setSelectedRowIds([]);
+
+      const paidRun: PayrollRun | undefined = payrollRun
+        ? { ...payrollRun, status: 'PAID', updated_at: nowIso }
+        : undefined;
+      if (paidRun) {
+        setPayrollRun(paidRun);
+        setAvailableRuns((prev) =>
+          prev.map((run) => (String(run.id) === String(paidRun.id) ? paidRun : run)),
+        );
+      }
+
+      const checksumNote = fileResult.checksum
+        ? ` • SHA-256 ${fileResult.checksum.slice(0, 12)}…`
+        : '';
+      showNotice(
+        `Generated ${fileResult.format} ACH file (${fileResult.filename})${checksumNote} — Payroll Run #${numericRunId} marked PAID.`,
+      );
+
+      return {
+        achContent: fileResult.content,
+        filename: fileResult.filename,
+        disbursements: updatedDisbursements,
+      };
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Failed to generate ACH banking disbursement file on server.';
+      setErrorNotice(message);
+      throw err;
+    }
   };
 
+  const handleTransmitAchBatch = async () => {
+    await executeBackendAchFileGeneration();
+  };
+
+  // Persist PayrollRun -> PAID to backend via PUT /payroll-runs/:id (surfaces real server errors)
   const handlePayrollRunPaid = async (updatedRun: PayrollRun) => {
+    setErrorNotice(null);
     try {
-      const persisted = await persistPayrollRunStatus(updatedRun, 'PAID').catch(() => updatedRun);
-      setPayrollRun(persisted);
-      showNotice(`Payroll Run #${persisted.id} status updated to PAID.`);
-    } catch (err) {
-      setErrorNotice(
-        err instanceof Error ? err.message : 'Failed to update Payroll Run status to PAID.',
+      const persisted = await persistPayrollRunStatus(updatedRun, 'PAID');
+      const normalized = normalizePayrollRunRecord(persisted);
+      setPayrollRun(normalized);
+      setAvailableRuns((prev) =>
+        prev.map((run) => (String(run.id) === String(normalized.id) ? normalized : run)),
       );
+      showNotice(`Payroll Run #${normalized.id} persisted as PAID in backend.`);
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Failed to persist Payroll Run PAID status to backend.';
+      setErrorNotice(message);
+      throw err;
     }
   };
 
@@ -216,11 +357,77 @@ export const PayrollDisbursementsView: React.FC<PayrollDisbursementsViewProps> =
         payrollCycleLabel={payrollCycleLabel}
         periodStart={periodStart ?? payrollRun?.period_start}
         periodEnd={periodEnd ?? payrollRun?.period_end}
-        onBatchGenerated={handleBatchGenerated}
+        onGenerateAchBatch={executeBackendAchFileGeneration}
         onNavigate={onNavigate}
         isLoading={isLoading}
         currency={currency}
-      />
+      >
+        {/* Active Payroll Run & ACH Routing Format Bar (sourced live from GET /payroll-runs) */}
+        {availableRuns.length > 0 && (
+          <div className="bg-white border border-[#e8e2d8] rounded-xl px-4 py-3 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3 text-xs text-[#5f5e5e]">
+              <div className="flex items-center gap-2">
+                <span
+                  className="material-symbols-outlined text-base text-[#ae001a]"
+                  aria-hidden="true"
+                >
+                  calendar_month
+                </span>
+                <label
+                  htmlFor={runSelectorId}
+                  className="font-bold uppercase tracking-wider text-[11px]"
+                >
+                  Payroll Run Cycle:
+                </label>
+                <select
+                  id={runSelectorId}
+                  data-testid="disbursements-payroll-run-selector"
+                  value={activeRunId !== undefined ? String(activeRunId) : ''}
+                  onChange={handleRunSelectionChange}
+                  disabled={isLoading}
+                  className="bg-[#fcfaf7] border border-[#e8e2d8] rounded-lg px-3 py-1.5 text-xs font-bold text-[#1d1c17] focus:outline-none focus:border-[#ae001a] cursor-pointer"
+                >
+                  {availableRuns.map((run) => {
+                    const periodText =
+                      run.period_start && run.period_end
+                        ? `${formatPayrollDate(run.period_start)} – ${formatPayrollDate(run.period_end)}`
+                        : `Cycle #${run.id}`;
+                    return (
+                      <option key={String(run.id)} value={String(run.id)}>
+                        Run #{run.id} • {periodText} ({String(run.status).toUpperCase()})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <label
+                  htmlFor={formatSelectorId}
+                  className="font-bold uppercase tracking-wider text-[11px]"
+                >
+                  ACH Format:
+                </label>
+                <select
+                  id={formatSelectorId}
+                  data-testid="disbursements-ach-format-selector"
+                  value={bankRoutingFormat}
+                  onChange={(e) => setBankRoutingFormat(e.target.value as AchBankRoutingFormat)}
+                  disabled={isLoading}
+                  className="bg-[#fcfaf7] border border-[#e8e2d8] rounded-lg px-2.5 py-1.5 text-xs font-bold text-[#1d1c17] focus:outline-none focus:border-[#ae001a] cursor-pointer"
+                >
+                  <option value="NACHA">NACHA (.ach)</option>
+                  <option value="CSV">CSV (.csv)</option>
+                  <option value="ISO20022">ISO 20022 (.xml)</option>
+                </select>
+              </div>
+            </div>
+            <span className="text-[11px] text-[#8a8880] font-medium">
+              Synced from Payroll Runs, Payroll Entries &amp; HR Collaborators
+            </span>
+          </div>
+        )}
+      </PayrollDisbursementsHeader>
 
       {/* ── Central Disbursement Transactions Grid ───────────────────────── */}
       <PayrollDisbursementsGrid
@@ -237,7 +444,7 @@ export const PayrollDisbursementsView: React.FC<PayrollDisbursementsViewProps> =
         onPayrollRunPaid={handlePayrollRunPaid}
         onPayrollRunChange={setPayrollRun}
         onDisbursementsChange={setDisbursements}
-        onRefresh={hydrateData}
+        onRefresh={() => void hydrateData(activeRunId)}
         isLoading={isLoading}
         currency={currency}
       />
@@ -248,7 +455,8 @@ export const PayrollDisbursementsView: React.FC<PayrollDisbursementsViewProps> =
         payrollEntries={payrollEntries}
         payrollRunId={activeRunId}
         selectedRowIds={selectedRowIds}
-        onDisbursementsChange={setDisbursements}
+        onTransmitAchBatch={handleTransmitAchBatch}
+        onRetryFailedTransfers={(_retried, updatedAll) => setDisbursements(updatedAll)}
         isLoading={isLoading}
         currency={currency}
         isPersistent={true}

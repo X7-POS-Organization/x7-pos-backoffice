@@ -8,6 +8,7 @@ import type {
   PayrollRun,
 } from './types';
 import {
+  buildDisbursementsFromPayrollData,
   classifyPayrollDisbursementStatus,
   confirmDisbursementBatch,
   filterMappedDisbursementRows,
@@ -15,10 +16,13 @@ import {
   formatPayrollTimestamp,
   getDisbursementStatusBadgeTreatment,
   getPayrollRunStatusBadgeTreatment,
+  isPayrollEntrySoftDeleted,
   mapDisbursementsToPayrollEntries,
   normalizePayrollDisbursementRecord,
+  normalizePayrollRunRecord,
   persistPayrollRunStatus,
   toCanonicalTransferStatus,
+  type CollaboratorDirectoryRecord,
 } from './payroll-entries-helpers';
 import { apiRequest, unwrapList, type MaybeEnvelopedList } from '@/shared/api/http';
 
@@ -120,54 +124,104 @@ export const PayrollDisbursementsGrid: React.FC<PayrollDisbursementsGridProps> =
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [inspectingRow]);
 
-  // Hydrate disbursements from API when no dataset prop was injected
+  // Hydrate disbursements from real backend modules (/payroll-runs, /payroll-entries, /collaborators)
+  // when no dataset prop was injected
   const fetchDisbursements = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const effectiveRunId = payrollRunId ?? internalPayrollRun?.id;
-      const query = new URLSearchParams();
-      if (effectiveRunId !== undefined && effectiveRunId !== '') {
-        query.set('payroll_run_id', String(effectiveRunId));
-      }
-      query.set('limit', '100');
-
-      const response = await apiRequest<MaybeEnvelopedList<PayrollDisbursement>>(
-        `/payroll-disbursements?${query.toString()}`,
-        { method: 'GET' },
-        'Failed to retrieve payroll disbursement logs.',
-      );
-      const list = unwrapList(response).map(normalizePayrollDisbursementRecord);
-      setInternalDisbursements(list);
-      onDisbursementsChange?.(list);
-
-      // Hydrate PayrollEntries for net_total reconciliation if not provided
-      if (
-        effectiveRunId !== undefined &&
-        effectiveRunId !== '' &&
-        activePropPayrollEntries === undefined
-      ) {
+      let resolvedRun = internalPayrollRun;
+      if (!resolvedRun) {
         try {
-          const entriesRes = await apiRequest<MaybeEnvelopedList<PayrollEntry>>(
-            `/payroll-entries?payroll_run_id=${encodeURIComponent(effectiveRunId)}&limit=100`,
+          const runsRes = await apiRequest<MaybeEnvelopedList<PayrollRun>>(
+            '/payroll-runs?limit=100',
             { method: 'GET' },
-            'Failed to load payroll entries for disbursement reconciliation.',
+            'Failed to load payroll runs.',
           );
-          setInternalPayrollEntries(unwrapList(entriesRes));
+          const runs = unwrapList(runsRes).map(normalizePayrollRunRecord);
+          if (runs.length > 0) {
+            const matched =
+              payrollRunId !== undefined && payrollRunId !== ''
+                ? runs.find((r) => String(r.id) === String(payrollRunId))
+                : undefined;
+            resolvedRun =
+              matched ??
+              runs.find((r) => {
+                const st = String(r.status ?? '').toUpperCase();
+                return st === 'APPROVED' || st === 'PAID';
+              }) ??
+              runs[0];
+            setInternalPayrollRun(resolvedRun);
+          }
         } catch {
-          // Non-fatal: disbursements grid still displays cleanly without entry reconciliation
+          // Proceed with payroll entries hydration even if runs lookup is unavailable
         }
       }
+
+      const effectiveRunId = payrollRunId ?? resolvedRun?.id;
+      const entriesPath =
+        effectiveRunId !== undefined && effectiveRunId !== ''
+          ? `/payroll-entries?payroll_run_id=${encodeURIComponent(effectiveRunId)}&limit=100`
+          : '/payroll-entries?limit=100';
+
+      const [entriesRes, collabsRes] = await Promise.allSettled([
+        apiRequest<MaybeEnvelopedList<PayrollEntry>>(
+          entriesPath,
+          { method: 'GET' },
+          'Failed to retrieve payroll entries for disbursement tracking.',
+        ).catch(() =>
+          apiRequest<MaybeEnvelopedList<PayrollEntry>>(
+            '/payroll-entries?limit=100',
+            { method: 'GET' },
+            'Failed to retrieve payroll entries for disbursement tracking.',
+          ),
+        ),
+        apiRequest<MaybeEnvelopedList<CollaboratorDirectoryRecord>>(
+          '/collaborators?limit=100',
+          { method: 'GET' },
+          'Failed to load collaborators directory.',
+        ),
+      ]);
+
+      if (entriesRes.status === 'rejected') {
+        throw entriesRes.reason;
+      }
+
+      const rawEntries = unwrapList(entriesRes.value).filter(
+        (item) =>
+          item &&
+          !isPayrollEntrySoftDeleted(item) &&
+          ('base_pay' in item || 'gross_total' in item || 'net_total' in item),
+      );
+      const scopedEntries =
+        effectiveRunId !== undefined && effectiveRunId !== ''
+          ? rawEntries.filter((entry) => {
+              const nestedRun = entry.payroll_run as { id?: string | number } | undefined;
+              const entryRunId = entry.payroll_run_id ?? entry.payrollRunId ?? nestedRun?.id;
+              return entryRunId === undefined || String(entryRunId) === String(effectiveRunId);
+            })
+          : rawEntries;
+
+      const collaborators =
+        collabsRes.status === 'fulfilled' ? unwrapList(collabsRes.value) : [];
+
+      if (activePropPayrollEntries === undefined) {
+        setInternalPayrollEntries(scopedEntries);
+      }
+
+      const list = buildDisbursementsFromPayrollData(scopedEntries, resolvedRun, collaborators);
+      setInternalDisbursements(list);
+      onDisbursementsChange?.(list);
     } catch (err) {
       setError(
         err instanceof Error
           ? err.message
-          : 'Unable to load payroll bank disbursement logs. Please try again.',
+          : 'Unable to load payroll bank disbursement records. Please try again.',
       );
     } finally {
       setLoading(false);
     }
-  }, [payrollRunId, internalPayrollRun?.id, activePropPayrollEntries, onDisbursementsChange]);
+  }, [payrollRunId, internalPayrollRun, activePropPayrollEntries, onDisbursementsChange]);
 
   useEffect(() => {
     if (activePropDisbursements === undefined) {
@@ -312,11 +366,7 @@ export const PayrollDisbursementsGrid: React.FC<PayrollDisbursementsGridProps> =
     if (onPayrollRunPaid) {
       await onPayrollRunPaid(optimisticPaidRun, confirmedList);
     } else if (!onConfirmBatch) {
-      try {
-        persistedRun = await persistPayrollRunStatus(run, 'PAID');
-      } catch {
-        persistedRun = optimisticPaidRun;
-      }
+      persistedRun = await persistPayrollRunStatus(run, 'PAID');
     }
 
     setInternalPayrollRun(persistedRun);
@@ -358,6 +408,22 @@ export const PayrollDisbursementsGrid: React.FC<PayrollDisbursementsGridProps> =
       const nextList = internalDisbursements.map((item) =>
         String(item.id) === String(row.disbursement.id) ? updatedRecord : item,
       );
+
+      // Check if all active transfers are now SUCCESSFUL -> persist PayrollRun status to PAID first
+      const activeAfter = nextList.filter(
+        (r) => !r.deleted_at && classifyPayrollDisbursementStatus(r.status) !== 'CANCELLED',
+      );
+      const allSuccessful =
+        activeAfter.length > 0 &&
+        activeAfter.every((r) => toCanonicalTransferStatus(r.status) === 'SUCCESSFUL');
+
+      const shouldMarkRunPaid =
+        nextStatus === 'SUCCESSFUL' && allSuccessful && effectivePayrollRun && !isRunAlreadyPaid;
+
+      if (shouldMarkRunPaid) {
+        await finalizePayrollRunAsPaid(effectivePayrollRun, [updatedRecord]);
+      }
+
       setInternalDisbursements(nextList);
       onDisbursementsChange?.(nextList);
 
@@ -366,16 +432,7 @@ export const PayrollDisbursementsGrid: React.FC<PayrollDisbursementsGridProps> =
         if (remapped) setInspectingRow(remapped);
       }
 
-      // Check if all active transfers are now SUCCESSFUL -> update PayrollRun status to PAID
-      const activeAfter = nextList.filter(
-        (r) => !r.deleted_at && classifyPayrollDisbursementStatus(r.status) !== 'CANCELLED',
-      );
-      const allSuccessful =
-        activeAfter.length > 0 &&
-        activeAfter.every((r) => toCanonicalTransferStatus(r.status) === 'SUCCESSFUL');
-
-      if (nextStatus === 'SUCCESSFUL' && allSuccessful && effectivePayrollRun && !isRunAlreadyPaid) {
-        await finalizePayrollRunAsPaid(effectivePayrollRun, [updatedRecord]);
+      if (shouldMarkRunPaid) {
         setFeedbackMessage(
           `Transfer for ${row.collaboratorName} marked SUCCESSFUL — Payroll Run #${effectivePayrollRun.id} status updated to PAID.`,
         );
