@@ -5,7 +5,9 @@ import * as httpModule from '@/shared/api/http';
 import type { PayrollEntry, PayrollTipSettlement } from './types';
 
 vi.mock('@/shared/api/http', () => ({
+  API_BASE: '/api',
   apiRequest: vi.fn(),
+  authHeaders: vi.fn(() => ({ Accept: 'application/json', 'Content-Type': 'application/json' })),
   unwrapList: vi.fn((json: unknown) => {
     if (Array.isArray(json)) return json;
     const obj = json as { data?: unknown[]; items?: unknown[] };
@@ -142,5 +144,72 @@ describe('PayrollTipsView', () => {
 
     expect(await screen.findByText('Camila Soto')).toBeInTheDocument();
     expect(screen.getByTestId('tip-total-amount-collab-4')).toHaveTextContent('$180.25');
+  });
+
+  it('syncs tips via official POST /v1/payroll/tips/sync respecting override_existing toggle', async () => {
+    vi.mocked(httpModule.apiRequest).mockResolvedValueOnce({
+      statusCode: 201,
+      data: {
+        payroll_run_id: 3,
+        merchant_id: 1,
+        shift_id: null,
+        override_existing: true,
+        updated_entries: [
+          {
+            id: 'PE-1',
+            collaborator_id: 1,
+            base_pay: 1000,
+            overtime_pay: 0,
+            tips_amount: 250.5,
+            gross_total: 1250.5,
+            tax_total: 100,
+            net_total: 1150.5,
+          },
+        ],
+        skipped_entries: [],
+        summary: {
+          allocations_processed: 2,
+          settlements_processed: 1,
+          entries_updated: 1,
+          entries_skipped: 0,
+          unmatched_collaborator_ids: [],
+          total_tips_synced: 250.5,
+        },
+        audit: {
+          audit_log_id: 42,
+          executed_by_user_id: 7,
+          executed_at: '2026-12-10T12:00:00.000Z',
+        },
+      },
+    });
+
+    render(
+      <PayrollTipsView
+        payrollRunId={3}
+        initialTipSettlements={MOCK_SETTLEMENTS}
+        initialPayrollEntries={MOCK_ENTRIES}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('tips-override-existing-checkbox'));
+    fireEvent.click(screen.getByTestId('quick-action-sync-tips'));
+
+    await waitFor(() => {
+      expect(httpModule.apiRequest).toHaveBeenCalledWith(
+        '/v1/payroll/tips/sync',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({
+            payroll_run_id: 3,
+            override_existing: true,
+          }),
+        }),
+        expect.any(String),
+      );
+    });
+
+    expect(screen.getByTestId('payroll-tips-status-notice')).toHaveTextContent(
+      /Synced \$250\.50 across 1 entry .* Audit #42/i,
+    );
   });
 });

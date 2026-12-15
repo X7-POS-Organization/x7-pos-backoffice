@@ -617,7 +617,7 @@ view([
   '/dashboard/payroll-time-sync',
   '/payrolls/time-sync',
 ], (ctx) => (
-  <PayrollTimeSyncView onNavigate={ctx.onNavigate} />
+  <PayrollTimeSyncView onNavigate={ctx.onNavigate} merchantId={merchantId()} />
 ));
 view([
   'payroll-tips',
