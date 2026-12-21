@@ -48,6 +48,11 @@ import { CashShiftsView } from '@/modules/restaurant-operations/cash-drawers/vie
 import { CashTransactionsView } from '@/modules/restaurant-operations/cash-drawers/views/CashTransactionsView';
 import { CashMovementsView } from '@/modules/restaurant-operations/cash-drawers/views/CashMovementsView';
 import { CashDrawerHistoryView } from '@/modules/restaurant-operations/cash-drawers/views/CashDrawerHistoryView';
+import { OrdersManagementView } from '@/modules/restaurant-operations/pos/views/OrdersManagementView';
+import { OrderItemsView } from '@/modules/restaurant-operations/pos/views/OrderItemsView';
+import { OrderItemModifiersView } from '@/modules/restaurant-operations/pos/views/OrderItemModifiersView';
+import { OrderDiscountsView } from '@/modules/restaurant-operations/pos/views/OrderDiscountsView';
+import { OrderTaxesView } from '@/modules/restaurant-operations/pos/views/OrderTaxesView';
 import { OrderPaymentsView } from '@/modules/restaurant-operations/pos/views/OrderPaymentsView';
 import { PaymentGatewayConfigsView } from '@/modules/restaurant-operations/pos/views/PaymentGatewayConfigsView';
 import { PaymentTerminalsView } from '@/modules/restaurant-operations/pos/views/PaymentTerminalsView';
@@ -417,7 +422,22 @@ view('cash-transactions', (ctx) => <CashTransactionsView onNavigate={ctx.onNavig
 view('cash-movements', (ctx) => <CashMovementsView onNavigate={ctx.onNavigate} />);
 view('cash-drawer-history', (ctx) => <CashDrawerHistoryView onNavigate={ctx.onNavigate} />);
 
-// ---- POS: cobros con tarjeta ----
+// ---- POS: pedidos, líneas y cobros con tarjeta ----
+view(['orders', 'pos-orders'], (ctx) => (
+  <OrdersManagementView onNavigate={ctx.navigateToFeature} merchantId={merchantId()} />
+));
+view(['order-items', 'pos-order-items'], (ctx) => (
+  <OrderItemsView onNavigate={ctx.navigateToFeature} />
+));
+view(['order-item-modifiers', 'pos-order-item-modifiers'], (ctx) => (
+  <OrderItemModifiersView onNavigate={ctx.navigateToFeature} />
+));
+view(['order-discounts', 'pos-order-discounts'], (ctx) => (
+  <OrderDiscountsView onNavigate={ctx.navigateToFeature} />
+));
+view(['order-taxes', 'pos-order-taxes'], (ctx) => (
+  <OrderTaxesView onNavigate={ctx.navigateToFeature} />
+));
 view('order-payments', (ctx) => <OrderPaymentsView onNavigate={ctx.onNavigate} />);
 view('payment-gateway-configs', (ctx) => <PaymentGatewayConfigsView onNavigate={ctx.onNavigate} />);
 view('payment-terminals', (ctx) => <PaymentTerminalsView onNavigate={ctx.onNavigate} />);

@@ -133,8 +133,13 @@ const EXACT_ROUTES: Record<string, RouteNav> = Object.fromEntries([
   ...routes('commerce', 'online-order-items', '/online-ordering/order-items'),
   ...routes('commerce', 'online-delivery-info', '/online-ordering/delivery', '/online-ordering/delivery-info'),
 
-  // POS: cobros con tarjeta, pasarelas y terminales
-  ...routes(OPS, 'order-payments', '/app/pos/order-payments', '/pos/order-payments'),
+  // POS: pedidos, líneas de pedido, modificadores, descuentos, impuestos, cobros con tarjeta, pasarelas y terminales
+  ...routes(OPS, 'orders', '/app/pos/orders', '/pos/orders', '/restaurant-operations/pos/orders'),
+  ...routes(OPS, 'order-items', '/app/pos/order-items', '/pos/order-items', '/restaurant-operations/pos/order-items'),
+  ...routes(OPS, 'order-item-modifiers', '/app/pos/order-item-modifiers', '/pos/order-item-modifiers', '/restaurant-operations/pos/order-item-modifiers'),
+  ...routes(OPS, 'order-discounts', '/app/pos/order-discounts', '/pos/order-discounts', '/restaurant-operations/pos/order-discounts'),
+  ...routes(OPS, 'order-taxes', '/app/pos/order-taxes', '/pos/order-taxes', '/restaurant-operations/pos/order-taxes'),
+  ...routes(OPS, 'order-payments', '/app/pos/order-payments', '/pos/order-payments', '/restaurant-operations/pos/order-payments'),
   ...routes(OPS, 'payment-gateway-configs', '/app/pos/payment-gateway-configs', '/pos/payment-gateway-configs'),
   ...routes(OPS, 'payment-terminals', '/app/pos/payment-terminals', '/pos/payment-terminals'),
 

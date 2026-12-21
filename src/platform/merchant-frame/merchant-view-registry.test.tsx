@@ -9,6 +9,11 @@ import { ShiftAssignmentView } from '@/modules/restaurant-operations/shifts/view
 import { PlanFeaturesView } from '@/modules/platform-saas/subscription-system/views/PlanFeaturesView';
 import { PlanFeaturesPickPlanView } from '@/shared/components/PlaceholderViews';
 import { resolveStaffTarget } from '@/platform/merchant-frame/merchant-routes';
+import { OrdersManagementView } from '@/modules/restaurant-operations/pos/views/OrdersManagementView';
+import { OrderItemsView } from '@/modules/restaurant-operations/pos/views/OrderItemsView';
+import { OrderItemModifiersView } from '@/modules/restaurant-operations/pos/views/OrderItemModifiersView';
+import { OrderDiscountsView } from '@/modules/restaurant-operations/pos/views/OrderDiscountsView';
+import { OrderTaxesView } from '@/modules/restaurant-operations/pos/views/OrderTaxesView';
 import { OrderPaymentsView } from '@/modules/restaurant-operations/pos/views/OrderPaymentsView';
 import { PayrollRunsView } from '@/components/MerchantFrame/views/finance-hr/payrolls/PayrollRunsView';
 import { PayrollTipsView } from '@/components/MerchantFrame/views/finance-hr/payrolls/PayrollTipsView';
@@ -85,6 +90,11 @@ describe('merchant view registry', () => {
     expect(viewFor('scheduler').props.initialViewMode).toBe('weekly');
     expect(viewFor('roster').props.initialViewMode).toBe('monthly');
     expect(viewFor('swaps').type).toBe(ShiftAssignmentView);
+    expect(viewFor('orders').type).toBe(OrdersManagementView);
+    expect(viewFor('order-items').type).toBe(OrderItemsView);
+    expect(viewFor('order-item-modifiers').type).toBe(OrderItemModifiersView);
+    expect(viewFor('order-discounts').type).toBe(OrderDiscountsView);
+    expect(viewFor('order-taxes').type).toBe(OrderTaxesView);
     expect(viewFor('order-payments').type).toBe(OrderPaymentsView);
     expect(viewFor('payment-gateway-configs').type).toBe(PaymentGatewayConfigsView);
     expect(viewFor('payment-terminals').type).toBe(PaymentTerminalsView);
