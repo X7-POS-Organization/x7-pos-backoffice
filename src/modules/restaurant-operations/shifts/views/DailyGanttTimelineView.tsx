@@ -11,6 +11,7 @@ export interface DailyGanttTimelineViewProps {
   collaborators: Collaborator[];
   onDateChange?: (newDate: string) => void;
   onUpdateShift?: (shiftId: string, updated: Partial<ShiftAssignment>) => Promise<void>;
+  onDeleteShift?: (shiftId: string, assignmentId?: string) => Promise<void>;
   onReassignShift?: (shiftId: string, newCollaboratorId: string) => Promise<void>;
   onOpenAddModal?: (collabId?: string, dateStr?: string) => void;
   onOpenEditModal?: (shift: ShiftAssignment) => void;
@@ -65,6 +66,7 @@ export const DailyGanttTimelineView: React.FC<DailyGanttTimelineViewProps> = ({
   collaborators,
   onDateChange,
   onUpdateShift,
+  onDeleteShift,
   onReassignShift,
   onOpenAddModal,
   onOpenEditModal,
@@ -488,7 +490,7 @@ export const DailyGanttTimelineView: React.FC<DailyGanttTimelineViewProps> = ({
             className="px-2.5 py-1 bg-white border border-[#e8e2d8] rounded text-xs font-bold text-[#222222] focus:outline-none"
           >
             <option value="all">All Functional Roles ({collaborators.length})</option>
-            {ROLES_ORDER.map((r) => (
+            {Array.from(new Set<string>([...ROLES_ORDER, ...collaborators.map((c) => c.role)])).map((r) => (
               <option key={r} value={r}>
                 {r}
               </option>
@@ -744,6 +746,72 @@ export const DailyGanttTimelineView: React.FC<DailyGanttTimelineViewProps> = ({
                 );
               })
             )}
+
+            {/* Unassigned shifts for the selected day so they can always be inspected/deleted */}
+            {(() => {
+              const knownIds = new Set(collaborators.map((c) => c.id));
+              const unassignedToday = shifts.filter(
+                (s) => s.date === date && (!s.collaboratorId || !knownIds.has(s.collaboratorId)),
+              );
+              if (unassignedToday.length === 0) return null;
+
+              return (
+                <React.Fragment>
+                  <div className="bg-amber-50 px-4 py-2 font-black text-xs text-amber-900 uppercase tracking-wider flex items-center gap-2 border-t border-b border-amber-200">
+                    <span className="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+                    Unassigned Shifts ({unassignedToday.length})
+                  </div>
+                  <div className="flex bg-amber-50/30 relative min-h-[64px]">
+                    <div className="w-64 p-3 border-r border-[#e8e2d8] shrink-0 sticky left-0 bg-amber-50/70 z-10 flex items-center gap-2.5">
+                      <div className="w-8 h-8 rounded-full bg-amber-600 text-white flex items-center justify-center font-bold text-xs shrink-0">
+                        ?
+                      </div>
+                      <div className="truncate">
+                        <h4 className="font-black text-xs text-[#1d1c17] truncate">Unassigned</h4>
+                        <span className="text-[10px] text-amber-800 font-semibold block truncate">
+                          Click shift to edit / delete
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex-1 relative h-16">
+                      <div className="absolute inset-0 flex pointer-events-none">
+                        {hoursArray.map((h) => (
+                          <div key={h} className="flex-1 border-r border-gray-100 h-full"></div>
+                        ))}
+                      </div>
+                      {unassignedToday.map((shift) => {
+                        const startM = getMinutesFromTimeStr(shift.startTime);
+                        let endM = getMinutesFromTimeStr(shift.endTime);
+                        if (endM <= startM) endM += 24 * 60;
+                        const leftPct = minToPct(startM);
+                        const widthPct = minToPct(endM - startM);
+                        return (
+                          <div
+                            key={shift.id}
+                            onClick={() => setActiveInspectorShift(shift)}
+                            className="absolute top-2.5 bottom-2.5 rounded shadow-sm border bg-amber-600 border-amber-700 text-white transition-all duration-200 cursor-pointer hover:shadow-md hover:z-20 flex items-center justify-between px-2 overflow-hidden"
+                            style={{
+                              left: `${leftPct}%`,
+                              width: `${Math.max(4, widthPct)}%`,
+                            }}
+                            title={`Shift #${shift.id}: ${shift.startTime} - ${shift.endTime}`}
+                          >
+                            <div className="truncate text-left leading-tight">
+                              <p className="font-black text-[11px] truncate">
+                                #{shift.id} · {shift.startTime} - {shift.endTime}
+                              </p>
+                              <span className="text-[9px] font-medium text-white/85 truncate block">
+                                {shift.role} ({shift.hours}h)
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </React.Fragment>
+              );
+            })()}
           </div>
         </div>
       </div>
@@ -763,6 +831,14 @@ export const DailyGanttTimelineView: React.FC<DailyGanttTimelineViewProps> = ({
             setActiveInspectorShift(null);
             onOpenEditModal?.(currentShift);
           }}
+          onDelete={
+            onDeleteShift
+              ? async (shiftId, assignmentId) => {
+                  await onDeleteShift(shiftId, assignmentId);
+                  setActiveInspectorShift(null);
+                }
+              : undefined
+          }
         />
       )}
     </div>
@@ -776,6 +852,7 @@ interface InspectorDrawerProps {
   onClose: () => void;
   onReassign: (shiftId: string, newCollabId: string) => Promise<void>;
   onEdit: () => void;
+  onDelete?: (shiftId: string, assignmentId?: string) => Promise<void>;
 }
 
 const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
@@ -784,9 +861,12 @@ const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
   onClose,
   onReassign,
   onEdit,
+  onDelete,
 }) => {
-  const [targetCollabId, setTargetCollabId] = useState<string>(shift.collaboratorId);
+  const [targetCollabId, setTargetCollabId] = useState<string>(shift.collaboratorId || collaborators[0]?.id || '');
   const [saving, setSaving] = useState<boolean>(false);
+  const [deleting, setDeleting] = useState<boolean>(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [overrideNotes, setOverrideNotes] = useState<string>('');
 
   const handleConfirmReassign = async (e: React.FormEvent) => {
@@ -895,15 +975,50 @@ const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
         </div>
 
         {/* Drawer Footer */}
-        <div className="p-4 bg-gray-50 border-t border-[#e8e2d8] flex justify-between items-center gap-3">
-          <button
-            type="button"
-            onClick={onEdit}
-            className="px-4 py-2.5 bg-[#222222] hover:bg-[#d51f2c] text-white font-bold text-xs uppercase tracking-wider rounded transition-colors flex items-center gap-1"
+        {deleteError && (
+          <div
+            role="alert"
+            className="mx-4 mb-2 p-2.5 bg-rose-50 border border-rose-300 text-rose-800 rounded text-xs font-semibold flex items-center gap-2"
           >
-            <span className="material-symbols-outlined text-sm">edit</span>
-            Full Shift Edit
-          </button>
+            <span className="material-symbols-outlined text-base shrink-0">error</span>
+            <span>{deleteError}</span>
+          </div>
+        )}
+        <div className="p-4 bg-gray-50 border-t border-[#e8e2d8] flex flex-wrap justify-between items-center gap-2">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onEdit}
+              className="px-3.5 py-2.5 bg-[#222222] hover:bg-[#d51f2c] text-white font-bold text-xs uppercase tracking-wider rounded transition-colors flex items-center gap-1"
+            >
+              <span className="material-symbols-outlined text-sm">edit</span>
+              Full Shift Edit
+            </button>
+            {onDelete && (
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={async () => {
+                  if (!confirm(`Are you sure you want to delete Shift #${shift.id}?`)) return;
+                  setDeleteError(null);
+                  setDeleting(true);
+                  try {
+                    await onDelete(shift.id, shift.assignmentId);
+                  } catch (err) {
+                    setDeleteError(
+                      err instanceof Error ? err.message : 'Failed to delete shift.',
+                    );
+                  } finally {
+                    setDeleting(false);
+                  }
+                }}
+                className="px-3.5 py-2.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-bold text-xs uppercase tracking-wider rounded transition-colors flex items-center gap-1"
+              >
+                <span className="material-symbols-outlined text-sm">delete</span>
+                {deleting ? 'Deleting…' : 'Delete Shift'}
+              </button>
+            )}
+          </div>
           <button
             type="button"
             onClick={onClose}

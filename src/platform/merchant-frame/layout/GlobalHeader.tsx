@@ -77,6 +77,12 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({
     { id: 'stock-balance', name: 'Stock & Balance', categoryId: 'raw-materials', categoryName: 'Raw Materials' },
     { id: 'stock-movements', name: 'Stock Movements', categoryId: 'raw-materials', categoryName: 'Raw Materials' },
     { id: 'movements', name: 'Inventory Movements Log', categoryId: 'raw-materials', categoryName: 'Raw Materials' },
+    { id: 'orders', name: 'Orders Management', categoryId: 'restaurant-operations', categoryName: 'Restaurant Operations' },
+    { id: 'order-items', name: 'Order Line Items', categoryId: 'restaurant-operations', categoryName: 'Restaurant Operations' },
+    { id: 'order-item-modifiers', name: 'Order Item Modifiers', categoryId: 'restaurant-operations', categoryName: 'Restaurant Operations' },
+    { id: 'order-discounts', name: 'Order Discounts & Promotions', categoryId: 'restaurant-operations', categoryName: 'Restaurant Operations' },
+    { id: 'order-taxes', name: 'Order Taxes & Fiscal Rules', categoryId: 'restaurant-operations', categoryName: 'Restaurant Operations' },
+    { id: 'order-payments', name: 'Order Payments & Settlements', categoryId: 'restaurant-operations', categoryName: 'Restaurant Operations' },
     { id: 'kitchen-stations', name: 'Kitchen Stations routing', categoryId: 'restaurant-operations', categoryName: 'Restaurant Operations' },
     { id: 'kitchen-display-devices', name: 'KDS Display Devices Inventory', categoryId: 'restaurant-operations', categoryName: 'Restaurant Operations' },
     { id: 'kitchen-orders', name: 'Kitchen Orders Queue', categoryId: 'restaurant-operations', categoryName: 'Restaurant Operations' },
@@ -572,6 +578,18 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({
     friendlyTitle = 'Stock Movements Log';
   } else if (activeTab === 'locations') {
     friendlyTitle = 'Inventory Locations';
+  } else if (activeTab === 'orders' || activeTab === 'pos-orders') {
+    friendlyTitle = 'Orders Management';
+  } else if (activeTab === 'order-items' || activeTab === 'pos-order-items') {
+    friendlyTitle = 'Order Line Items';
+  } else if (activeTab === 'order-item-modifiers' || activeTab === 'pos-order-item-modifiers') {
+    friendlyTitle = 'Order Item Modifiers';
+  } else if (activeTab === 'order-discounts' || activeTab === 'pos-order-discounts') {
+    friendlyTitle = 'Order Discounts & Promotions';
+  } else if (activeTab === 'order-taxes' || activeTab === 'pos-order-taxes') {
+    friendlyTitle = 'Order Taxes & Fiscal Rules';
+  } else if (activeTab === 'order-payments') {
+    friendlyTitle = 'Order Payments & Settlements';
   } else if (activeTab === 'kitchen-stations') {
     friendlyTitle = 'Kitchen Stations Directory';
   } else if (activeTab === 'kitchen-display-devices') {

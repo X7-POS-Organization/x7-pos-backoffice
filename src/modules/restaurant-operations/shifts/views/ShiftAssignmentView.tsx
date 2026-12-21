@@ -145,7 +145,7 @@ interface ShiftModalProps {
   selectedCollaboratorId?: string;
   onClose: () => void;
   onSave: (dto: CreateShiftAssignmentDto, shiftId?: string) => Promise<void>;
-  onDelete?: (shiftId: string) => Promise<void>;
+  onDelete?: (shiftId: string, assignmentId?: string) => Promise<void>;
 }
 
 const ShiftModal: React.FC<ShiftModalProps> = ({
@@ -178,6 +178,8 @@ const ShiftModal: React.FC<ShiftModalProps> = ({
   const [status, setStatus] = useState<ShiftStatus>(initialShift?.status ?? 'draft');
   const [notes, setNotes] = useState(initialShift?.notes ?? '');
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   // Search filter inside collaborator select modal dropdown
@@ -602,19 +604,39 @@ const ShiftModal: React.FC<ShiftModalProps> = ({
             />
           </div>
 
+          {actionError && (
+            <div
+              role="alert"
+              className="p-3 bg-rose-50 border border-rose-300 text-rose-800 rounded text-xs font-semibold flex items-center gap-2"
+            >
+              <span className="material-symbols-outlined text-base shrink-0">error</span>
+              <span>{actionError}</span>
+            </div>
+          )}
+
           <div className="pt-4 border-t border-[#e8e2d8] flex justify-between items-center">
             {initialShift?.id && onDelete ? (
               <button
                 type="button"
+                disabled={deleting || saving}
                 onClick={async () => {
-                  if (confirm('Are you sure you want to delete this shift assignment?')) {
-                    await onDelete(initialShift.id!);
+                  if (!confirm('Are you sure you want to delete this shift assignment?')) return;
+                  setActionError(null);
+                  setDeleting(true);
+                  try {
+                    await onDelete(initialShift.id!, initialShift.assignmentId);
                     onClose();
+                  } catch (err) {
+                    setActionError(
+                      err instanceof Error ? err.message : 'Failed to delete shift.',
+                    );
+                  } finally {
+                    setDeleting(false);
                   }
                 }}
-                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs uppercase tracking-wider rounded transition-colors"
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-bold text-xs uppercase tracking-wider rounded transition-colors"
               >
-                Delete Shift
+                {deleting ? 'Deleting…' : 'Delete Shift'}
               </button>
             ) : <div />}
             <div className="flex gap-2">
@@ -921,6 +943,7 @@ export const ShiftAssignmentView: React.FC<ShiftAssignmentViewProps> = ({
 }) => {
   // Navigation & State
   const [currentWeekMonday, setCurrentWeekMonday] = useState<Date>(() => getMonday(new Date()));
+  const [dailyDateISO, setDailyDateISO] = useState<string>(() => formatDateISO(new Date()));
   const [viewMode, setViewMode] = useState<CalendarViewMode>(initialViewMode);
 
   useEffect(() => {
@@ -1040,13 +1063,16 @@ export const ShiftAssignmentView: React.FC<ShiftAssignmentViewProps> = ({
   };
 
   const handleToday = () => {
-    setCurrentWeekMonday(getMonday(new Date()));
+    const today = new Date();
+    setCurrentWeekMonday(getMonday(today));
+    setDailyDateISO(formatDateISO(today));
   };
 
   const handleDateChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.value) {
       const picked = new Date(`${e.target.value}T00:00:00`);
       setCurrentWeekMonday(getMonday(picked));
+      setDailyDateISO(e.target.value);
     }
   };
 
@@ -1066,11 +1092,20 @@ export const ShiftAssignmentView: React.FC<ShiftAssignmentViewProps> = ({
     });
   }, [collaborators, roleFilter, departmentFilter, searchQuery]);
 
-  // Unique departments for filter dropdown
+  // Unique departments & roles for filter dropdowns and matrix grouping
   const departments = useMemo(() => {
     const set = new Set(collaborators.map((c) => c.department));
     return Array.from(set);
   }, [collaborators]);
+
+  const availableRoles = useMemo(() => {
+    return Array.from(new Set<string>([...ROLES_LIST, ...collaborators.map((c) => c.role)]));
+  }, [collaborators]);
+
+  const collaboratorIdSet = useMemo(
+    () => new Set(collaborators.map((c) => c.id)),
+    [collaborators],
+  );
 
   // Filter shifts based on statusFilter
   const filteredShifts = useMemo(() => {
@@ -1079,6 +1114,29 @@ export const ShiftAssignmentView: React.FC<ShiftAssignmentViewProps> = ({
       return true;
     });
   }, [shifts, statusFilter]);
+
+  // Shifts whose collaborator is missing/unassigned so they are never hidden in the Weekly Matrix
+  const unassignedShiftsByDate = useMemo(() => {
+    const map = new Map<string, ShiftAssignment[]>();
+    filteredShifts.forEach((s) => {
+      if (!s.collaboratorId || !collaboratorIdSet.has(s.collaboratorId)) {
+        const list = map.get(s.date) ?? [];
+        list.push(s);
+        map.set(s.date, list);
+      }
+    });
+    return map;
+  }, [filteredShifts, collaboratorIdSet]);
+
+  const unassignedWeeklyHours = useMemo(() => {
+    let total = 0;
+    unassignedShiftsByDate.forEach((list) => {
+      list.forEach((s) => {
+        total += s.hours || 0;
+      });
+    });
+    return total;
+  }, [unassignedShiftsByDate]);
 
   // Summary Metrics calculations
   const totalDraftCount = useMemo(
@@ -1161,8 +1219,9 @@ export const ShiftAssignmentView: React.FC<ShiftAssignmentViewProps> = ({
     await loadShifts();
   };
 
-  const handleDeleteShift = async (shiftId: string) => {
-    await deleteShiftAssignment(shiftId);
+  const handleDeleteShift = async (shiftId: string, assignmentId?: string) => {
+    await deleteShiftAssignment(shiftId, assignmentId);
+    setShifts((prev) => prev.filter((s) => String(s.id) !== String(shiftId)));
     await loadShifts();
   };
 
@@ -1453,7 +1512,7 @@ export const ShiftAssignmentView: React.FC<ShiftAssignmentViewProps> = ({
               className="text-xs border border-[#e8e2d8] rounded px-3 py-1.5 bg-[#f8f6f2] font-bold text-[#1d1c17] focus:outline-none"
             >
               <option value="all">All Roles</option>
-              {ROLES_LIST.map((r) => (
+              {availableRoles.map((r) => (
                 <option key={r} value={r}>
                   {r}
                 </option>
@@ -1536,14 +1595,15 @@ export const ShiftAssignmentView: React.FC<ShiftAssignmentViewProps> = ({
                     </div>
                   </td>
                 </tr>
-              ) : filteredCollaborators.length === 0 ? (
+              ) : filteredCollaborators.length === 0 && unassignedShiftsByDate.size === 0 ? (
                 <tr>
                   <td colSpan={8} className="p-12 text-center text-[#5f5e5e]">
                     <p className="font-bold text-base">No collaborators match the current filters.</p>
                   </td>
                 </tr>
               ) : (
-                ROLES_LIST.map((role) => {
+                <>
+                {availableRoles.map((role) => {
                   const roleStaff = filteredCollaborators.filter((c) => c.role === role);
                   if (roleStaff.length === 0) return null;
 
@@ -1669,14 +1729,26 @@ export const ShiftAssignmentView: React.FC<ShiftAssignmentViewProps> = ({
                                     </div>
                                   ) : null}
 
-                                  {/* Quick Add Button on Hover */}
-                                  <button
-                                    onClick={() => handleOpenAddModal(collab.id, dateStr)}
-                                    className="opacity-0 group-hover:opacity-100 transition-opacity absolute inset-2 border-2 border-dashed border-gray-300 hover:border-[#222222] bg-white/80 hover:bg-white rounded flex items-center justify-center text-[#222222] font-bold text-xs uppercase gap-1 shadow-sm"
-                                  >
-                                    <span className="material-symbols-outlined text-sm">add</span>
-                                    Assign
-                                  </button>
+                                  {/* Quick Add Button on Hover — never cover existing shift cards */}
+                                  {cellShifts.length === 0 ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenAddModal(collab.id, dateStr)}
+                                      className="opacity-0 group-hover:opacity-100 transition-opacity absolute inset-2 border-2 border-dashed border-gray-300 hover:border-[#222222] bg-white/80 hover:bg-white rounded flex items-center justify-center text-[#222222] font-bold text-xs uppercase gap-1 shadow-sm"
+                                    >
+                                      <span className="material-symbols-outlined text-sm">add</span>
+                                      Assign
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenAddModal(collab.id, dateStr)}
+                                      className="mt-2 w-full py-1 opacity-0 group-hover:opacity-100 transition-opacity border border-dashed border-gray-300 hover:border-[#222222] bg-white/90 rounded flex items-center justify-center text-[#222222] font-bold text-[10px] uppercase gap-1"
+                                    >
+                                      <span className="material-symbols-outlined text-xs">add</span>
+                                      Add
+                                    </button>
+                                  )}
                                 </td>
                               );
                             })}
@@ -1685,7 +1757,87 @@ export const ShiftAssignmentView: React.FC<ShiftAssignmentViewProps> = ({
                       })}
                     </React.Fragment>
                   );
-                })
+                })}
+
+                {/* Unassigned / Orphaned Shifts Row */}
+                {unassignedShiftsByDate.size > 0 && (
+                  <React.Fragment>
+                    <tr className="bg-amber-50 border-t border-b border-amber-200">
+                      <td
+                        colSpan={8}
+                        className="px-4 py-2 font-black text-xs text-amber-900 uppercase tracking-wider flex items-center gap-2"
+                      >
+                        <span className="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+                        Unassigned Shifts (Click a card to edit or delete)
+                      </td>
+                    </tr>
+                    <tr className="border-b border-[#e8e2d8] bg-amber-50/30">
+                      <td className="p-4 border-r border-[#e8e2d8] sticky left-0 bg-amber-50/70 z-10">
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-full bg-amber-600 text-white flex items-center justify-center font-bold text-sm">
+                              ?
+                            </div>
+                            <div>
+                              <h4 className="font-black text-sm text-[#1d1c17] leading-tight">
+                                Unassigned Shift
+                              </h4>
+                              <span className="inline-block px-1.5 py-0.5 bg-amber-100 text-amber-900 font-semibold text-[10px] rounded uppercase mt-0.5">
+                                Operational Shift
+                              </span>
+                            </div>
+                          </div>
+                          <span className="inline-block px-2 py-1 rounded text-xs font-black uppercase bg-amber-100 text-amber-900 border border-amber-300">
+                            {unassignedWeeklyHours.toFixed(1)} hrs
+                          </span>
+                        </div>
+                      </td>
+                      {weekDays.map((dateStr) => {
+                        const cellShifts = unassignedShiftsByDate.get(dateStr) || [];
+                        return (
+                          <td
+                            key={dateStr}
+                            className="p-2 border-r border-[#e8e2d8] align-top min-w-[130px] h-28"
+                          >
+                            {cellShifts.length > 0 && (
+                              <div className="space-y-2">
+                                {cellShifts.map((shift) => {
+                                  const style = STATUS_STYLES[shift.status];
+                                  return (
+                                    <div
+                                      key={shift.id}
+                                      onClick={() => handleOpenEditModal(shift)}
+                                      className={`p-2.5 rounded text-xs cursor-pointer transition-all duration-200 hover:scale-[1.02] ${style.containerClass}`}
+                                      title="Click to edit or delete shift"
+                                    >
+                                      <div className="flex items-center justify-between gap-1 mb-1">
+                                        <span className="font-black tracking-tight text-[11px]">
+                                          {shift.startTime} - {shift.endTime}
+                                        </span>
+                                        <span
+                                          className={`px-1.5 py-0.2 text-[9px] rounded uppercase ${style.badgeClass}`}
+                                        >
+                                          {style.label}
+                                        </span>
+                                      </div>
+                                      <div className="font-bold text-[11px] truncate">
+                                        Shift #{shift.id} · {shift.role}
+                                      </div>
+                                      <div className="mt-1 text-[10px] opacity-90 font-bold">
+                                        {shift.hours} hrs
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  </React.Fragment>
+                )}
+                </>
               )}
             </tbody>
           </table>
@@ -1695,10 +1847,11 @@ export const ShiftAssignmentView: React.FC<ShiftAssignmentViewProps> = ({
       {/* Daily Timeline Workspace */}
       {viewMode === 'daily' && (
         <DailyGanttTimelineView
-          date={startDateISO}
+          date={dailyDateISO}
           shifts={shifts}
           collaborators={filteredCollaborators.length > 0 ? filteredCollaborators : collaborators}
           onDateChange={(newDate) => {
+            setDailyDateISO(newDate);
             const picked = new Date(`${newDate}T00:00:00`);
             setCurrentWeekMonday(getMonday(picked));
           }}
@@ -1706,6 +1859,7 @@ export const ShiftAssignmentView: React.FC<ShiftAssignmentViewProps> = ({
             await updateShiftAssignment(shiftId, updated);
             await loadShifts();
           }}
+          onDeleteShift={handleDeleteShift}
           onReassignShift={async (shiftId, newCollabId) => {
             const targetCollab = collaborators.find((c) => c.id === newCollabId);
             if (targetCollab) {

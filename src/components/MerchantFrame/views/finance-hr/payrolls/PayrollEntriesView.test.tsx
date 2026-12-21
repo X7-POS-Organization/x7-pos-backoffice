@@ -185,4 +185,54 @@ describe('PayrollEntriesView', () => {
       confirmSpy.mockRestore();
     }
   });
+
+  it('loads available payroll runs, allows switching runs, and creates manual entries under the selected run ID', async () => {
+    vi.mocked(httpModule.apiRequest).mockImplementation(async (path, init) => {
+      const p = String(path);
+      if (init?.method === 'POST' && p === '/payroll-entries') {
+        const parsed = JSON.parse(String(init.body));
+        return { data: { id: 901, ...parsed } };
+      }
+      if (p.startsWith('/payroll-runs')) {
+        return {
+          data: [
+            { id: 5, period_start: '2026-12-01', period_end: '2026-12-15', status: 'paid' },
+            { id: 6, period_start: '2026-12-16', period_end: '2026-12-31', status: 'approved' },
+          ],
+        };
+      }
+      if (p.startsWith('/payroll-entries')) {
+        return { data: [] };
+      }
+      if (p.startsWith('/collaborators')) {
+        return { data: [{ id: 10, name: 'Camila Soto' }] };
+      }
+      return { data: [] };
+    });
+
+    render(<PayrollEntriesView />);
+
+    const selector = await screen.findByTestId('entries-payroll-run-selector');
+    expect(selector).toHaveValue('6');
+
+    fireEvent.click(screen.getByRole('button', { name: /manual payroll entry/i }));
+    expect(screen.getByTestId('manual-payroll-entry-modal')).toHaveTextContent('Payroll Run #6');
+
+    fireEvent.change(screen.getByTestId('input-collaborator-name'), {
+      target: { value: 'Camila Soto' },
+    });
+    fireEvent.change(screen.getByTestId('input-base-pay'), { target: { value: '1800' } });
+    fireEvent.click(screen.getByTestId('submit-payroll-entry-btn'));
+
+    await waitFor(() => {
+      expect(httpModule.apiRequest).toHaveBeenCalledWith(
+        '/payroll-entries',
+        expect.objectContaining({
+          method: 'POST',
+          body: expect.stringContaining('"payroll_run_id":6'),
+        }),
+        expect.any(String),
+      );
+    });
+  });
 });

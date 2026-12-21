@@ -156,7 +156,8 @@ export type PayrollSubModuleId =
   | 'payroll-tips'
   | 'payroll-entries'
   | 'payroll-adjustments'
-  | 'payroll-tax-detail';
+  | 'payroll-tax-detail'
+  | 'payroll-disbursements';
 
 export interface PayrollNavHubItem {
   id: PayrollSubModuleId;
@@ -180,6 +181,9 @@ export interface PayrollNavHubProps {
     | 'tips'
     | 'tip-pool'
     | 'tips-integration'
+    | 'disbursements'
+    | 'bank-disbursements'
+    | 'ach'
     | (string & {});
   /** Current URL route path, e.g. '/finance-hr/payrolls/entries' */
   currentRoute?: string;
@@ -1158,6 +1162,409 @@ export interface PayrollTipsQuickLaunchProps {
   className?: string;
   /** Custom children or extra actions slot */
   children?: React.ReactNode;
+}
+
+// ── Bank Disbursements & ACH Control Types ─────────────────────────────────
+
+export type PayrollDisbursementStatus =
+  | 'SUCCESSFUL'
+  | 'SUCCESS'
+  | 'COMPLETED'
+  | 'PAID'
+  | 'SETTLED'
+  | 'DISBURSED'
+  | 'CLEARED'
+  | 'VERIFIED'
+  | 'PENDING_BANK_APPROVAL'
+  | 'PENDING_APPROVAL'
+  | 'PENDING'
+  | 'SUBMITTED'
+  | 'PROCESSING'
+  | 'QUEUED'
+  | 'APPROVED'
+  | 'FAILED'
+  | 'REJECTED'
+  | 'RETURNED'
+  | 'BOUNCED'
+  | 'DECLINED'
+  | 'CANCELLED'
+  | string;
+
+export interface PayrollDisbursement {
+  id: string | number;
+  payroll_run_id?: string | number;
+  payroll_entry_id?: string | number;
+  collaborator_id?: string | number;
+  collaborator_name?: string;
+  collaborator?: PayrollEntryCollaborator;
+  bank_name?: string;
+  account_number_last4?: string;
+  account_number?: string;
+  routing_number?: string;
+  ach_batch_id?: string | number | null;
+  batch_id?: string | number | null;
+  ach_trace_number?: string | null;
+  trace_number?: string | null;
+  payment_method?: 'ACH' | 'WIRE' | 'DIRECT_DEPOSIT' | 'CHECK' | string;
+  net_amount?: number | string;
+  net_total?: number | string;
+  disbursed_amount?: number | string;
+  amount?: number | string;
+  status?: PayrollDisbursementStatus;
+  rejection_reason?: string | null;
+  failure_reason?: string | null;
+  disbursed_at?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  deleted_at?: string | null;
+  [key: string]: unknown;
+}
+
+export interface PayrollDisbursementMetrics {
+  /** Total Net Disbursed volume ($) across successful/settled transfers */
+  disbursedVolume: number;
+  /** Number of successful/completed bank transfers */
+  successfulTransfersCount: number;
+  /** Number of transfers awaiting bank approval / ACH clearance */
+  pendingBankApprovalCount: number;
+  /** Monetary volume ($) currently awaiting bank approval */
+  pendingBankApprovalAmount: number;
+  /** Number of failed or rejected ACH payments */
+  failedRejectedCount: number;
+  /** Monetary volume ($) of failed or rejected ACH payments */
+  failedRejectedAmount: number;
+  /** Total active (non-cancelled, non-deleted) disbursement transfers */
+  totalTransfersCount?: number;
+  /** Total scheduled disbursement volume ($) across all active transfers */
+  totalScheduledVolume?: number;
+  /** Timestamp label of last generated ACH batch file */
+  lastBatchGeneratedAt?: string | null;
+}
+
+export interface AchBatchGenerationResult {
+  batchId: string;
+  filename: string;
+  achContent: string;
+  recordCount: number;
+  totalAmount: number;
+  generatedAt: string;
+  disbursements?: PayrollDisbursement[];
+  metrics?: Partial<PayrollDisbursementMetrics>;
+}
+
+export interface PayrollDisbursementsHeaderProps {
+  /** Disbursement / ACH transfer records used to compute live KPIs */
+  disbursements?: PayrollDisbursement[];
+  /** Alias for disbursements */
+  transfers?: PayrollDisbursement[];
+  /** Alias for disbursements */
+  payments?: PayrollDisbursement[];
+  /** Alias for disbursements */
+  dataset?: PayrollDisbursement[];
+  /** Optional pre-computed metrics override */
+  metrics?: Partial<PayrollDisbursementMetrics>;
+  /** Optional active payroll run ID */
+  payrollRunId?: string | number;
+  /** Optional active payroll run status (e.g. DRAFT, CALCULATED, APPROVED, PAID) */
+  payrollRunStatus?: PayrollRunStatus | string;
+  /** Optional active payroll cycle display label */
+  payrollCycleLabel?: string;
+  /** Optional period start date for display */
+  periodStart?: string;
+  /** Optional period end date for display */
+  periodEnd?: string;
+  /** Optional custom ACH batch export filename */
+  achBatchFilename?: string;
+  /** Primary title (defaults to 'PAYROLL BANK DISBURSEMENTS & ACH CONTROL') */
+  title?: string;
+  /** Subtitle description */
+  description?: string;
+  /** Primary action handler for [ GENERATE ACH BATCH FILE ] */
+  onGenerateAchBatch?: (
+    disbursements: PayrollDisbursement[],
+    generatedAchContent: string,
+  ) => Promise<unknown> | unknown;
+  /** Alias for onGenerateAchBatch */
+  onGenerateAch?: (
+    disbursements: PayrollDisbursement[],
+    generatedAchContent: string,
+  ) => Promise<unknown> | unknown;
+  /** Alias for onGenerateAchBatch receiving generated ACH file content */
+  onExportAch?: (achContent: string) => Promise<unknown> | unknown;
+  /** Callback fired after an ACH batch file is successfully generated */
+  onBatchGenerated?: (
+    result: AchBatchGenerationResult,
+    metrics: PayrollDisbursementMetrics,
+  ) => void;
+  /** Optional navigation handler for breadcrumbs */
+  onNavigate?: (destination: string) => void;
+  /** Loading state */
+  isLoading?: boolean;
+  /** Controlled ACH batch generation state */
+  isGeneratingBatch?: boolean;
+  /** Controlled timestamp label of last generated ACH batch */
+  lastBatchGeneratedAt?: string | Date | null;
+  /** Currency code (default 'USD') */
+  currency?: string;
+  /** Custom class name */
+  className?: string;
+  /** Optional custom children or toolbar controls */
+  children?: React.ReactNode;
+}
+
+export type CanonicalTransferStatus = 'PENDING' | 'SUCCESSFUL' | 'FAILED';
+
+export interface MappedPayrollDisbursementRow {
+  /** Normalized disbursement record */
+  disbursement: PayrollDisbursement;
+  /** Stable unique row identifier */
+  rowId: string;
+  /** Resolved collaborator display name */
+  collaboratorName: string;
+  /** Collaborator ID if available */
+  collaboratorId?: string | number;
+  /** Collaborator role if available */
+  collaboratorRole?: string;
+  /** Bank institution name */
+  bankName: string;
+  /** Masked or last-4 account reference (e.g. ••••4821) */
+  maskedAccount: string;
+  /** Bank routing / ABA reference */
+  routingNumber: string;
+  /** ACH batch or trace reference */
+  bankReferenceCode: string;
+  /** Disbursement transfer net amount (2-decimal precision) */
+  netAmount: number;
+  /** Linked PayrollEntry ID if mapped */
+  payrollEntryId?: string | number | null;
+  /** Mapped PayrollEntry.net_total (2-decimal precision) */
+  payrollEntryNetTotal: number;
+  /** Whether a matching PayrollEntry record was found */
+  hasLinkedPayrollEntry: boolean;
+  /** Variance between disbursement netAmount and PayrollEntry.net_total */
+  variance: number;
+  /** Canonical UI transfer state: PENDING | SUCCESSFUL | FAILED */
+  transferStatus: CanonicalTransferStatus;
+  /** Rejection or failure reason if FAILED */
+  rejectionReason?: string | null;
+  /** Timestamp when transfer was disbursed */
+  disbursedAt?: string | null;
+}
+
+export interface BatchDisbursementConfirmationResult {
+  confirmedDisbursements: PayrollDisbursement[];
+  allDisbursements: PayrollDisbursement[];
+  updatedPayrollRun?: PayrollRun;
+  payrollRunMarkedPaid: boolean;
+  confirmedAt: string;
+}
+
+export interface PayrollDisbursementsGridProps {
+  /** Active payroll run ID for API hydration and batch confirmation */
+  payrollRunId?: string | number;
+  /** Active PayrollRun object whose status transitions to PAID on successful batch confirmation */
+  payrollRun?: PayrollRun;
+  /** Disbursement transaction records */
+  disbursements?: PayrollDisbursement[];
+  /** Alias for disbursements */
+  transfers?: PayrollDisbursement[];
+  /** Alias for disbursements */
+  payments?: PayrollDisbursement[];
+  /** Alias for disbursements */
+  dataset?: PayrollDisbursement[];
+  /** PayrollEntry records used to map and reconcile net_total values */
+  payrollEntries?: PayrollEntry[];
+  /** Alias for payrollEntries */
+  entries?: PayrollEntry[];
+  /** Controlled search query */
+  searchQuery?: string;
+  /** Controlled transfer status filter ('ALL' | 'PENDING' | 'SUCCESSFUL' | 'FAILED') */
+  statusFilter?: 'ALL' | CanonicalTransferStatus | string;
+  /** Callback when search query changes */
+  onSearchChange?: (query: string) => void;
+  /** Callback when transfer status filter changes */
+  onStatusFilterChange?: (status: 'ALL' | CanonicalTransferStatus | string) => void;
+  /** Currently selected disbursement row IDs */
+  selectedRowIds?: (string | number)[];
+  /** Callback when a disbursement row is clicked/selected */
+  onSelectDisbursement?: (row: MappedPayrollDisbursementRow) => void;
+  /** Callback when a single disbursement transfer status is updated (confirm or retry) */
+  onUpdateTransferStatus?: (
+    updatedDisbursement: PayrollDisbursement,
+    nextStatus: CanonicalTransferStatus,
+  ) => Promise<void> | void;
+  /** Callback when batch confirmation is executed */
+  onConfirmBatch?: (
+    result: BatchDisbursementConfirmationResult,
+  ) => Promise<void> | void;
+  /** Callback fired specifically when PayrollRun status is updated to PAID */
+  onPayrollRunPaid?: (
+    updatedRun: PayrollRun,
+    confirmedDisbursements: PayrollDisbursement[],
+  ) => Promise<void> | void;
+  /** Callback when PayrollRun changes (e.g. status updated to PAID) */
+  onPayrollRunChange?: (updatedRun: PayrollRun) => void;
+  /** Callback when disbursements dataset changes */
+  onDisbursementsChange?: (updatedDisbursements: PayrollDisbursement[]) => void;
+  /** Callback for refresh */
+  onRefresh?: () => void;
+  /** Loading state override */
+  isLoading?: boolean;
+  /** Currency code (default 'USD') */
+  currency?: string;
+  /** Custom class name */
+  className?: string;
+}
+
+export interface AchBatchTransmissionResult {
+  batchId: string;
+  filename: string;
+  achContent: string;
+  transmittedDisbursements: PayrollDisbursement[];
+  updatedDisbursements: PayrollDisbursement[];
+  transmittedCount: number;
+  totalAmount: number;
+  transmittedAt: string;
+}
+
+export interface RetryFailedDisbursementsResult {
+  updatedDisbursements: PayrollDisbursement[];
+  retriedDisbursements: PayrollDisbursement[];
+  retriedCount: number;
+  retriedAmount: number;
+}
+
+export interface PayrollDisbursementsQuickLaunchProps {
+  /** Disbursement transaction records */
+  disbursements?: PayrollDisbursement[];
+  /** Alias for disbursements */
+  transfers?: PayrollDisbursement[];
+  /** Alias for disbursements */
+  payments?: PayrollDisbursement[];
+  /** Alias for disbursements */
+  dataset?: PayrollDisbursement[];
+  /** Associated PayrollEntry records used to enrich bank report exports */
+  payrollEntries?: PayrollEntry[];
+  /** Alias for payrollEntries */
+  entries?: PayrollEntry[];
+  /** Optional active payroll run ID */
+  payrollRunId?: string | number;
+  /** Optional active payroll run status (e.g. DRAFT, CALCULATED, APPROVED, PAID) */
+  payrollRunStatus?: PayrollRunStatus | string;
+  /** Optional selected disbursement row IDs */
+  selectedRowIds?: (string | number)[];
+  /** Optional selected disbursement objects */
+  selectedDisbursements?: PayrollDisbursement[];
+  /** Callback when [ TRANSMIT ACH BATCH ] is executed */
+  onTransmitAchBatch?: (
+    result: AchBatchTransmissionResult,
+  ) => Promise<void> | void;
+  /** Callback when [ RETRY FAILED TRANSFERS ] is executed */
+  onRetryFailedTransfers?: (
+    retriedDisbursements: PayrollDisbursement[],
+    updatedDisbursements: PayrollDisbursement[],
+  ) => Promise<void> | void;
+  /** Callback when [ EXPORT BANK REPORT ] exports CSV content */
+  onExportBankReport?: (csvContent: string) => void;
+  /** Callback when disbursements dataset changes after transmission or retry */
+  onDisbursementsChange?: (updatedDisbursements: PayrollDisbursement[]) => void;
+  /** Loading / busy state override */
+  isLoading?: boolean;
+  /** Custom ACH batch filename */
+  achFilename?: string;
+  /** Custom bank report CSV filename */
+  exportFilename?: string;
+  /** Currency code (default 'USD') */
+  currency?: string;
+  /** Whether the quick launch bar remains persistently positioned above NavHub footer (default true) */
+  isPersistent?: boolean;
+  /** Custom class name */
+  className?: string;
+  /** Custom children or extra actions slot */
+  children?: React.ReactNode;
+}
+
+// ── Backend v1 Payroll Integration DTOs ────────────────────────────────────
+
+export type AchBankRoutingFormat = 'NACHA' | 'CSV' | 'ISO20022';
+
+export interface ConvertTimeSyncDto {
+  payroll_run_id: number;
+  merchant_id: number;
+  time_entry_ids: number[];
+}
+
+export interface ConvertTimeSyncSummaryDto {
+  time_entries_processed: number;
+  payroll_entries_created: number;
+  payroll_entries_updated: number;
+  total_regular_hours: number;
+  total_overtime_hours: number;
+  total_double_overtime_hours: number;
+  total_base_pay: number;
+  total_overtime_pay: number;
+  total_double_overtime_pay: number;
+}
+
+export interface ConvertTimeSyncDataDto {
+  payroll_run_id: number;
+  merchant_id: number;
+  processed_time_entry_ids: number[];
+  payroll_entries: PayrollEntry[];
+  summary: ConvertTimeSyncSummaryDto;
+}
+
+export interface SyncPayrollTipsDto {
+  payroll_run_id: number;
+  shift_id?: number;
+  override_existing?: boolean;
+}
+
+export interface SyncPayrollTipsSkippedEntryDto {
+  payroll_entry_id: number;
+  collaborator_id: number;
+  existing_tips_amount: number;
+  aggregated_tips_amount: number;
+  reason: string;
+}
+
+export interface SyncPayrollTipsSummaryDto {
+  allocations_processed: number;
+  settlements_processed: number;
+  entries_updated: number;
+  entries_skipped: number;
+  unmatched_collaborator_ids: number[];
+  total_tips_synced: number;
+}
+
+export interface SyncPayrollTipsAuditDto {
+  audit_log_id: number;
+  executed_by_user_id: number;
+  executed_at: string;
+}
+
+export interface SyncPayrollTipsDataDto {
+  payroll_run_id: number;
+  merchant_id: number;
+  shift_id: number | null;
+  override_existing: boolean;
+  updated_entries: PayrollEntry[];
+  skipped_entries: SyncPayrollTipsSkippedEntryDto[];
+  summary: SyncPayrollTipsSummaryDto;
+  audit: SyncPayrollTipsAuditDto;
+}
+
+export interface GenerateAchFileDto {
+  payroll_run_id: number;
+  bank_routing_format: AchBankRoutingFormat;
+}
+
+export interface GeneratedAchFileResponse {
+  content: string;
+  filename: string;
+  format: AchBankRoutingFormat;
+  contentType: string;
+  checksum?: string | null;
 }
 
 

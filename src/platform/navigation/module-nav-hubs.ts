@@ -210,6 +210,7 @@ export const MODULE_NAV_HUBS: ModuleNavHub[] = [
       { featureId: 'payroll-tips', label: 'POS Tips & Pool Integration', icon: 'card_giftcard', live: true, description: 'Audit pooled tips and direct tip settlements per payroll cycle, map to employee gross totals, and reconcile with cash drawers.' },
       { featureId: 'payroll-adjustments', label: 'Payroll Adjustments & Bonuses', icon: 'tune', live: true, description: 'Apply discretionary bonuses, staff advances, performance commissions, and manual deductions.' },
       { featureId: 'payroll-tax-detail', label: 'Payroll Tax Detail & Withholdings', icon: 'percent', live: true, description: 'Audit statutory income tax withholdings, social security contributions, and employer tax liabilities.' },
+      { featureId: 'payroll-disbursements', label: 'Payroll Bank Disbursements & ACH', icon: 'account_balance', live: true, description: 'Monitor direct deposit execution, transmit NACHA ACH batches, retry rejected transfers, and confirm paid payroll runs.' },
     ],
   },
   {
@@ -221,14 +222,14 @@ export const MODULE_NAV_HUBS: ModuleNavHub[] = [
     icon: 'point_of_sale',
     description: 'Orders, lines, modifiers, taxes, discounts and payment settlements.',
     items: [
-      { featureId: 'order-discounts', label: 'Order Discounts & Promotions', icon: 'sell', live: false, description: 'Apply promotional bill discounts, happy hour specials, VIP comps, and manager bill reductions.' },
-      { featureId: 'order-items', label: 'Order Items & Course Routing', icon: 'restaurant_menu', live: false, description: 'Review items ordered per check, course fire pacing, customer seat numbers, and kitchen dispatch routing.' },
-      { featureId: 'order-item-modifiers', label: 'Order Modifiers & Upcharges', icon: 'tune', live: false, description: 'Manage modifier selections, ingredient exclusions, portion upgrades, and special dining instructions.' },
+      { featureId: 'order-discounts', label: 'Order Discounts & Promotions', icon: 'sell', live: true, description: 'Apply promotional bill discounts, happy hour specials, VIP comps, and manager bill reductions.' },
+      { featureId: 'order-items', label: 'Order Items & Course Routing', icon: 'restaurant_menu', live: true, description: 'Review items ordered per check, course fire pacing, customer seat numbers, and kitchen dispatch routing.' },
+      { featureId: 'order-item-modifiers', label: 'Order Modifiers & Upcharges', icon: 'tune', live: true, description: 'Manage modifier selections, ingredient exclusions, portion upgrades, and special dining instructions.' },
       { featureId: 'order-payments', label: 'Order Payment Tenders', icon: 'credit_card', live: true, description: 'Charge tokenized cards, send sales to counter terminals, and refund or void card payments.' },
       { featureId: 'payment-gateway-configs', label: 'Payment Gateway Configs', icon: 'account_balance', live: true, description: 'Connect Stripe and CardPointe accounts, sandbox or production credentials, and the default gateway.' },
       { featureId: 'payment-terminals', label: 'Payment Terminals', icon: 'contactless', live: true, description: 'Register CardPointe Bolt and Stripe readers per branch and register, bound to a gateway config.' },
-      { featureId: 'order-taxes', label: 'Order Taxes & Surcharges', icon: 'percent', live: false, description: 'Audit applied sales taxes, service charges, local dining fees, and tax exemption certificates per order.' },
-      { featureId: 'orders', label: 'Point of Sale Orders & Bills', icon: 'receipt', live: false, description: 'Open, split, transfer, and settle customer dining checks with support for multiple payment tenders.' },
+      { featureId: 'order-taxes', label: 'Order Taxes & Surcharges', icon: 'percent', live: true, description: 'Audit applied sales taxes, service charges, local dining fees, and tax exemption certificates per order.' },
+      { featureId: 'orders', label: 'Point of Sale Orders & Bills', icon: 'receipt', live: true, description: 'Open, split, transfer, and settle customer dining checks with support for multiple payment tenders.' },
     ],
   },
   {
@@ -525,6 +526,7 @@ export function subscribeAuthorizedFeatures(listener: () => void): () => void {
 const DERIVED_FEATURE_AUTHORIZATION: Record<string, string[]> = {
   'payroll-time-sync': ['payroll-entries', 'payroll-runs'],
   'payroll-tips': ['payroll-entries', 'payroll-runs'],
+  'payroll-disbursements': ['payroll-entries', 'payroll-runs'],
 };
 
 /**

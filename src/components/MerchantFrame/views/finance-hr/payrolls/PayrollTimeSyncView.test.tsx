@@ -6,7 +6,9 @@ import type { PayrollEntry, PayrollTimeLogEntry } from './types';
 import * as httpModule from '@/shared/api/http';
 
 vi.mock('@/shared/api/http', () => ({
+  API_BASE: '/api',
   apiRequest: vi.fn(),
+  authHeaders: vi.fn(() => ({ Accept: 'application/json', 'Content-Type': 'application/json' })),
   unwrapList: vi.fn((json: unknown) => {
     if (Array.isArray(json)) return json;
     const obj = json as { data?: unknown[]; items?: unknown[] };
@@ -150,21 +152,62 @@ describe('PayrollTimeSyncView', () => {
     );
   });
 
-  it('persists CONVERT HOURS TO PAY via PUT /payroll-entries/:id and approves time log on backend', async () => {
+  it('persists CONVERT HOURS TO PAY via official POST /v1/payroll/time-sync/convert after verifying time logs', async () => {
     const user = userEvent.setup();
     const mockApi = vi.mocked(httpModule.apiRequest);
-    mockApi.mockResolvedValue({ data: { id: 55 } });
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === '/v1/payroll/time-sync/convert') {
+        return {
+          statusCode: 201,
+          data: {
+            payroll_run_id: 2,
+            merchant_id: 9,
+            processed_time_entry_ids: [101],
+            payroll_entries: [
+              {
+                id: 55,
+                payroll_run_id: 2,
+                collaborator_id: 11,
+                base_pay: 200,
+                overtime_pay: 0,
+                double_overtime_pay: 0,
+                tips_amount: 0,
+                bonuses: 0,
+                deductions: 0,
+                gross_total: 200,
+                tax_total: 20,
+                net_total: 180,
+              },
+            ],
+            summary: {
+              time_entries_processed: 1,
+              payroll_entries_created: 0,
+              payroll_entries_updated: 1,
+              total_regular_hours: 8,
+              total_overtime_hours: 0,
+              total_double_overtime_hours: 0,
+              total_base_pay: 200,
+              total_overtime_pay: 0,
+              total_double_overtime_pay: 0,
+            },
+          },
+        };
+      }
+      return { data: { id: 101, approved: true } };
+    });
 
-    render(<PayrollTimeSyncView initialTimeLogs={MOCK_TIME_LOGS} initialEntries={MOCK_ENTRIES} />);
+    render(
+      <PayrollTimeSyncView
+        payrollRunId={2}
+        merchantId={9}
+        initialTimeLogs={MOCK_TIME_LOGS}
+        initialEntries={MOCK_ENTRIES}
+      />,
+    );
 
     await user.click(screen.getByTestId('quick-action-convert-hours'));
 
     await waitFor(() => {
-      expect(mockApi).toHaveBeenCalledWith(
-        '/payroll-entries/55',
-        expect.objectContaining({ method: 'PUT' }),
-        expect.any(String),
-      );
       expect(mockApi).toHaveBeenCalledWith(
         '/collaborator-time-entries/101',
         expect.objectContaining({
@@ -173,9 +216,24 @@ describe('PayrollTimeSyncView', () => {
         }),
         expect.any(String),
       );
+      expect(mockApi).toHaveBeenCalledWith(
+        '/v1/payroll/time-sync/convert',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({
+            payroll_run_id: 2,
+            merchant_id: 9,
+            time_entry_ids: [101],
+          }),
+        }),
+        expect.any(String),
+      );
     });
 
     expect(screen.getByTestId('sync-status-badge-101')).toHaveTextContent('SYNCED');
+    expect(screen.getByTestId('time-sync-view-status-notice')).toHaveTextContent(
+      /Converted 1 time entry \(0 created, 1 updated\)/i,
+    );
   });
 
   it('persists CLEAR UNPAID LOGS via DELETE /collaborator-time-entries/:id', async () => {

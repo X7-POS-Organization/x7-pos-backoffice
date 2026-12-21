@@ -9,12 +9,19 @@ import { PayrollTimeSyncHeader } from './PayrollTimeSyncHeader';
 import { PayrollTimeSyncGrid } from './PayrollTimeSyncGrid';
 import { PayrollTimeSyncQuickLaunch } from './PayrollTimeSyncQuickLaunch';
 import { PayrollNavHub } from './PayrollNavHub';
-import { isOpenUnfinishedTimeLog, parseMonetaryValue } from './payroll-entries-helpers';
+import {
+  convertPayrollTimeSyncApi,
+  formatCurrency,
+  isOpenUnfinishedTimeLog,
+  parseMonetaryValue,
+} from './payroll-entries-helpers';
 import { apiRequest, unwrapList, type MaybeEnvelopedList } from '@/shared/api/http';
+import { getCurrentMerchantId } from '@/modules/platform-saas/users/api/users';
 
 export interface PayrollTimeSyncViewProps {
   onNavigate?: (view: string) => void;
   payrollRunId?: string | number;
+  merchantId?: string | number;
   initialTimeLogs?: PayrollTimeLogEntry[];
   initialEntries?: PayrollEntry[];
 }
@@ -42,12 +49,16 @@ const extractItem = <T,>(res: { data?: T } | T): Partial<T> => {
 export const PayrollTimeSyncView: React.FC<PayrollTimeSyncViewProps> = ({
   onNavigate,
   payrollRunId = 1,
+  merchantId: propMerchantId,
   initialTimeLogs,
   initialEntries,
 }) => {
   const [timeLogs, setTimeLogs] = useState<PayrollTimeLogEntry[]>(initialTimeLogs ?? []);
   const [entries, setEntries] = useState<PayrollEntry[]>(initialEntries ?? []);
   const [activeRunId, setActiveRunId] = useState<number>(Number(payrollRunId) || 1);
+  const [activeMerchantId, setActiveMerchantId] = useState<number>(
+    Number(propMerchantId ?? getCurrentMerchantId() ?? 1) || 1,
+  );
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [syncStatusFilter, setSyncStatusFilter] = useState<'ALL' | 'SYNCED' | 'PENDING' | string>('ALL');
   const [selectedRowIds, setSelectedRowIds] = useState<(string | number)[]>([]);
@@ -107,6 +118,9 @@ export const PayrollTimeSyncView: React.FC<PayrollTimeSyncViewProps> = ({
           const resolvedRun = matchingPropRun ?? latestOpenRun ?? runs[0];
           if (resolvedRun && Number(resolvedRun.id) > 0) {
             setActiveRunId(Number(resolvedRun.id));
+          }
+          if (resolvedRun && Number(resolvedRun.merchant_id) > 0) {
+            setActiveMerchantId(Number(resolvedRun.merchant_id));
           }
         }
       }
@@ -315,11 +329,12 @@ export const PayrollTimeSyncView: React.FC<PayrollTimeSyncViewProps> = ({
     return persistedEntry;
   };
 
-  // Persist CONVERT HOURS TO PAY to /payroll-entries (PUT/POST) & approve /collaborator-time-entries/:id
+  // Persist CONVERT HOURS TO PAY via official POST /api/v1/payroll/time-sync/convert
   const handleConvertHoursToPay = async (
-    updatedEntries: PayrollEntry[],
+    _updatedEntries: PayrollEntry[],
     updatedLogs: PayrollTimeLogEntry[],
   ) => {
+    void _updatedEntries;
     setErrorNotice(null);
     const selectedSet =
       selectedRowIds.length > 0 ? new Set(selectedRowIds.map(String)) : null;
@@ -335,96 +350,66 @@ export const PayrollTimeSyncView: React.FC<PayrollTimeSyncViewProps> = ({
       return;
     }
 
-    const existingEntryIds = new Set(entries.map((e) => String(e.id)));
-    const targetCollabIds = new Set(
-      targetLogs
-        .map((l) => (l.collaborator_id !== undefined ? String(l.collaborator_id) : ''))
-        .filter(Boolean),
-    );
-    const targetEntryIds = new Set(
-      targetLogs
-        .map((l) => (l.payroll_entry_id ? String(l.payroll_entry_id) : ''))
-        .filter(Boolean),
-    );
+    const numericTimeEntryIds = targetLogs
+      .map((log) => Number(log.id))
+      .filter((n) => Number.isInteger(n) && n > 0);
 
-    const entriesToPersist = updatedEntries.filter((entry) => {
-      const idStr = String(entry.id);
-      if (!existingEntryIds.has(idStr)) return true;
-      if (targetEntryIds.has(idStr)) return true;
-      if (entry.collaborator_id && targetCollabIds.has(String(entry.collaborator_id))) return true;
-      return false;
-    });
+    if (numericTimeEntryIds.length === 0) {
+      showError('Selected time logs do not have valid numeric backend IDs to convert.');
+      return;
+    }
+
+    const resolvedMerchantId =
+      Number(propMerchantId) ||
+      activeMerchantId ||
+      Number(getCurrentMerchantId()) ||
+      1;
 
     try {
-      const persistedEntries: PayrollEntry[] = [...entries];
-
-      for (const entry of entriesToPersist) {
-        const numericId = Number(entry.id);
-        const isExisting = existingEntryIds.has(String(entry.id)) && Number.isFinite(numericId) && numericId > 0;
-        const basePayload = {
-          base_pay: parseMonetaryValue(entry.base_pay),
-          overtime_pay: parseMonetaryValue(entry.overtime_pay),
-          double_overtime_pay: parseMonetaryValue(entry.double_overtime_pay ?? 0),
-          tips_amount: parseMonetaryValue(entry.tips_amount ?? entry.tips ?? 0),
-          bonuses: parseMonetaryValue(entry.bonuses ?? 0),
-          deductions: parseMonetaryValue(entry.deductions ?? 0),
-          tax_total: parseMonetaryValue(entry.tax_total ?? 0),
-          gross_total: parseMonetaryValue(entry.gross_total),
-          net_total: parseMonetaryValue(entry.net_total),
-        };
-
-        if (isExisting) {
-          const putRes = await apiRequest<{ data?: PayrollEntry } | PayrollEntry>(
-            `/payroll-entries/${encodeURIComponent(entry.id)}`,
-            {
-              method: 'PUT',
-              body: JSON.stringify(basePayload),
-            },
-            `Failed to update payroll entry #${entry.id}.`,
-          );
-          const saved = extractItem<PayrollEntry>(putRes);
-          const idx = persistedEntries.findIndex((e) => String(e.id) === String(entry.id));
-          if (idx >= 0) {
-            persistedEntries[idx] = { ...entry, ...saved };
-          }
-        } else if (Number(entry.collaborator_id) > 0) {
-          const postRes = await apiRequest<{ data?: PayrollEntry } | PayrollEntry>(
-            '/payroll-entries',
-            {
-              method: 'POST',
-              body: JSON.stringify({
-                payroll_run_id: activeRunId,
-                collaborator_id: Number(entry.collaborator_id),
-                ...basePayload,
-              }),
-            },
-            `Failed to create payroll entry for collaborator #${entry.collaborator_id}.`,
-          );
-          const saved = extractItem<PayrollEntry>(postRes);
-          persistedEntries.push({
-            ...entry,
-            ...saved,
-            id: saved.id ?? entry.id,
-          });
-        }
-      }
-
-      // Mark converted time logs as approved on the backend so SYNCED status persists
-      for (const log of targetLogs) {
+      // Backend /api/v1/payroll/time-sync/convert requires time entries to be verified (approved: true)
+      const unapprovedLogs = targetLogs.filter((log) => !log.approved);
+      for (const log of unapprovedLogs) {
         await apiRequest(
           `/collaborator-time-entries/${encodeURIComponent(log.id)}`,
           {
             method: 'PUT',
             body: JSON.stringify({ approved: true }),
           },
-          `Failed to mark time log #${log.id} as approved.`,
+          `Failed to approve time log #${log.id} before conversion.`,
         );
       }
 
-      setEntries(persistedEntries);
+      const result = await convertPayrollTimeSyncApi({
+        payroll_run_id: activeRunId,
+        merchant_id: resolvedMerchantId,
+        time_entry_ids: numericTimeEntryIds,
+      });
+
+      const returnedEntries = Array.isArray(result?.payroll_entries)
+        ? result.payroll_entries
+        : [];
+      const processedIds = new Set(
+        (result?.processed_time_entry_ids ?? numericTimeEntryIds).map(String),
+      );
+
+      // Merge server-calculated PayrollEntries into local state
+      setEntries((prev) => {
+        if (returnedEntries.length === 0) return prev;
+        const map = new Map(prev.map((e) => [String(e.id), e]));
+        for (const item of returnedEntries) {
+          const existing = map.get(String(item.id));
+          map.set(String(item.id), {
+            ...(existing ?? {}),
+            ...item,
+            collaborator_name: existing?.collaborator_name ?? item.collaborator_name,
+          });
+        }
+        return Array.from(map.values());
+      });
+
       setTimeLogs(
         updatedLogs.map((log) =>
-          targetLogs.some((t) => String(t.id) === String(log.id))
+          processedIds.has(String(log.id))
             ? { ...log, approved: true, sync_status: 'SYNCED' }
             : log,
         ),
@@ -434,14 +419,27 @@ export const PayrollTimeSyncView: React.FC<PayrollTimeSyncViewProps> = ({
       if (initialTimeLogs === undefined) {
         await hydrateData();
       }
-      showNotice(
-        `Saved ${entriesToPersist.length} payroll ${
-          entriesToPersist.length === 1 ? 'entry' : 'entries'
-        } and synced ${targetLogs.length} time ${targetLogs.length === 1 ? 'log' : 'logs'} to backend.`,
-      );
+
+      const summary = result?.summary;
+      if (summary) {
+        const otTotal =
+          parseMonetaryValue(summary.total_overtime_pay) +
+          parseMonetaryValue(summary.total_double_overtime_pay);
+        showNotice(
+          `Converted ${summary.time_entries_processed} time ${
+            summary.time_entries_processed === 1 ? 'entry' : 'entries'
+          } (${summary.payroll_entries_created} created, ${summary.payroll_entries_updated} updated) — Base ${formatCurrency(summary.total_base_pay)}, OT ${formatCurrency(otTotal)}.`,
+        );
+      } else {
+        showNotice(
+          `Converted ${numericTimeEntryIds.length} verified time ${
+            numericTimeEntryIds.length === 1 ? 'entry' : 'entries'
+          } into Payroll Run #${activeRunId}.`,
+        );
+      }
     } catch (err) {
       const msg =
-        err instanceof Error ? err.message : 'Failed to persist converted hours to server.';
+        err instanceof Error ? err.message : 'Failed to convert verified time entries on server.';
       showError(msg);
       throw err;
     }

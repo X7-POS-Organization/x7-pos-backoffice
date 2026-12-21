@@ -554,5 +554,90 @@ describe('PayrollNavHub', () => {
       expect(handleTabChange).toHaveBeenCalledWith('payroll-tax-detail');
     });
   });
+
+  // ── Acceptance Criteria: Highlights BANK DISBURSEMENTS active state ────────
+  describe('Acceptance Criteria: NavHub Active State Highlighting on Disbursements Dashboard', () => {
+    it('highlights BANK DISBURSEMENTS tab as active when activeTab is payroll-disbursements', () => {
+      render(<PayrollNavHub activeTab="payroll-disbursements" />);
+
+      const disbTab = screen.getByTestId('nav-tab-payroll-disbursements');
+      expect(disbTab).toBeInTheDocument();
+      expect(disbTab).toHaveTextContent('BANK DISBURSEMENTS');
+      expect(disbTab).toHaveAttribute('aria-selected', 'true');
+      expect(disbTab).toHaveAttribute('aria-current', 'page');
+      expect(disbTab).toHaveAttribute('data-active', 'true');
+      expect(disbTab.className).toContain('font-bold');
+      expect(disbTab.className).toContain('text-white');
+
+      // Corporate red underline indicator
+      const underline = disbTab.querySelector('[data-testid="active-tab-underline"]');
+      expect(underline).toBeInTheDocument();
+      expect(underline?.className).toContain('bg-[#ae001a]');
+
+      // Material Symbol account_balance icon colored in corporate red
+      const icon = disbTab.querySelector('.material-symbols-outlined');
+      expect(icon?.textContent).toContain('account_balance');
+      expect(icon?.className).toContain('text-[#ae001a]');
+
+      // Sibling tabs are inactive
+      expect(screen.getByTestId('nav-tab-payroll-runs')).toHaveAttribute('aria-selected', 'false');
+      expect(screen.getByTestId('nav-tab-payroll-entries')).toHaveAttribute('aria-selected', 'false');
+      expect(screen.getByTestId('nav-tab-payroll-time-sync')).toHaveAttribute('aria-selected', 'false');
+      expect(screen.getByTestId('nav-tab-payroll-tips')).toHaveAttribute('aria-selected', 'false');
+      expect(screen.getByTestId('nav-tab-payroll-adjustments')).toHaveAttribute('aria-selected', 'false');
+      expect(screen.getByTestId('nav-tab-payroll-tax-detail')).toHaveAttribute('aria-selected', 'false');
+    });
+
+    it('highlights BANK DISBURSEMENTS tab as active when currentRoute is /finance-hr/payrolls/disbursements', () => {
+      render(<PayrollNavHub currentRoute="/finance-hr/payrolls/disbursements" />);
+
+      const disbTab = screen.getByTestId('nav-tab-payroll-disbursements');
+      expect(disbTab).toHaveAttribute('aria-selected', 'true');
+      expect(disbTab).toHaveAttribute('aria-current', 'page');
+      expect(disbTab.querySelector('[data-testid="active-tab-underline"]')).toBeInTheDocument();
+
+      const routeIndicator = screen.getByTestId('payroll-nav-route-indicator');
+      expect(routeIndicator).toHaveTextContent('/finance-hr/payrolls/disbursements');
+    });
+
+    it('normalizes shorthand activeTab "disbursements", "bank-disbursements", and "ach"', () => {
+      const { rerender } = render(<PayrollNavHub activeTab="disbursements" />);
+      const disbTab = screen.getByTestId('nav-tab-payroll-disbursements');
+      expect(disbTab).toHaveAttribute('aria-selected', 'true');
+
+      rerender(<PayrollNavHub activeTab="bank-disbursements" />);
+      expect(disbTab).toHaveAttribute('aria-selected', 'true');
+
+      rerender(<PayrollNavHub activeTab="ach" />);
+      expect(disbTab).toHaveAttribute('aria-selected', 'true');
+    });
+
+    it('lets user return instantly to Payroll Runs or Tax Details from Disbursements view', () => {
+      const handleNavigate = vi.fn();
+      const handleTabChange = vi.fn();
+
+      render(
+        <PayrollNavHub
+          activeTab="payroll-disbursements"
+          currentRoute="/finance-hr/payrolls/disbursements"
+          onNavigate={handleNavigate}
+          onTabChange={handleTabChange}
+        />,
+      );
+
+      // Return instantly to Payroll Runs
+      fireEvent.click(screen.getByTestId('nav-tab-payroll-runs'));
+      expect(handleNavigate).toHaveBeenCalledWith('payroll-runs', '/finance-hr/payrolls/runs');
+      expect(handleTabChange).toHaveBeenCalledWith('payroll-runs');
+
+      // Return instantly to Payroll Tax Details
+      fireEvent.click(screen.getByTestId('nav-tab-payroll-tax-detail'));
+      expect(handleNavigate).toHaveBeenCalledWith(
+        'payroll-tax-detail',
+        '/finance-hr/payrolls/tax-detail',
+      );
+      expect(handleTabChange).toHaveBeenCalledWith('payroll-tax-detail');
+    });
+  });
 });
 

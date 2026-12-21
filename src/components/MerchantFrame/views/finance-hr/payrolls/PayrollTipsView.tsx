@@ -15,6 +15,7 @@ import {
   normalizeTipSettlementRecord,
   persistLiquidateTipSettlements,
   persistPayrollEntryUpdate,
+  syncPayrollTipsApi,
 } from './payroll-entries-helpers';
 import { apiRequest, unwrapList, type MaybeEnvelopedList } from '@/shared/api/http';
 
@@ -51,6 +52,7 @@ export const PayrollTipsView: React.FC<PayrollTipsViewProps> = ({
     'ALL' | TipAllocationMappingStatus | string
   >('ALL');
   const [selectedCollaboratorKeys, setSelectedCollaboratorKeys] = useState<string[]>([]);
+  const [overrideExistingTips, setOverrideExistingTips] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
@@ -195,65 +197,75 @@ export const PayrollTipsView: React.FC<PayrollTipsViewProps> = ({
     }
   };
 
-  // Persist Quick Launch [ SYNC TIPS TO PAYROLL ENTRIES ] to backend
+  // Persist Quick Launch [ SYNC TIPS TO PAYROLL ENTRIES ] via official POST /api/v1/payroll/tips/sync
   const handleSyncTipsToPayrollEntries = async (
-    updatedEntries: PayrollEntry[],
+    _updatedEntries: PayrollEntry[],
     updatedSettlements: PayrollTipSettlement[],
     syncedCollaboratorsCount: number,
   ) => {
+    void _updatedEntries;
     setErrorNotice(null);
     try {
-      const prevTipsByEntryId = new Map(
-        payrollEntries.map((e) => [String(e.id), Number(e.tips_amount ?? 0)]),
-      );
-
-      const entriesToPersist = updatedEntries.filter((entry) => {
-        const key = String(entry.id);
-        if (!prevTipsByEntryId.has(key)) return true;
-        return prevTipsByEntryId.get(key) !== Number(entry.tips_amount ?? 0);
+      const result = await syncPayrollTipsApi({
+        payroll_run_id: Number(activeRunId),
+        override_existing: overrideExistingTips,
       });
 
-      const persistedList = await Promise.all(
-        entriesToPersist.map((entry) => persistPayrollEntryUpdate(entry, activeRunId)),
-      );
-      const persistedByOldId = new Map<string, PayrollEntry>();
-      entriesToPersist.forEach((orig, idx) => {
-        persistedByOldId.set(String(orig.id), persistedList[idx]);
-      });
+      const returnedEntries = Array.isArray(result?.updated_entries)
+        ? result.updated_entries
+        : [];
 
-      const prevStatusBySettlementId = new Map(
-        tipSettlements.map((s) => [String(s.id), String(s.status ?? '').toUpperCase()]),
-      );
-      const settlementIdsToLiquidate = updatedSettlements
-        .filter(
-          (s) =>
-            String(s.status ?? '').toUpperCase() === 'SETTLED' &&
-            prevStatusBySettlementId.get(String(s.id)) !== 'SETTLED',
-        )
-        .map((s) => s.id);
-      if (settlementIdsToLiquidate.length > 0) {
-        await persistLiquidateTipSettlements(settlementIdsToLiquidate).catch(() => {
-          // Non-fatal if settlements were already liquidated
+      if (returnedEntries.length > 0) {
+        setPayrollEntries((prev) => {
+          const map = new Map(prev.map((e) => [String(e.id), e]));
+          for (const item of returnedEntries) {
+            const existing = map.get(String(item.id));
+            map.set(String(item.id), {
+              ...(existing ?? {}),
+              ...item,
+              collaborator_name: existing?.collaborator_name ?? item.collaborator_name,
+            });
+          }
+          return Array.from(map.values());
         });
       }
 
-      const mergedEntries = updatedEntries.map(
-        (entry) => persistedByOldId.get(String(entry.id)) ?? entry,
-      );
-      setPayrollEntries(mergedEntries);
       setTipSettlements(updatedSettlements);
       setSelectedCollaboratorKeys([]);
 
-      showNotice(
-        `Synced and persisted tips for ${syncedCollaboratorsCount} ${
-          syncedCollaboratorsCount === 1 ? 'collaborator' : 'collaborators'
-        } to backend.`,
-      );
+      if (initialTipSettlements === undefined) {
+        await hydrateData();
+      }
+
+      const summary = result?.summary;
+      const audit = result?.audit;
+      if (summary) {
+        const skippedNote =
+          summary.entries_skipped > 0 ? `, ${summary.entries_skipped} skipped` : '';
+        const unmatchedNote =
+          summary.unmatched_collaborator_ids?.length > 0
+            ? ` (${summary.unmatched_collaborator_ids.length} unmatched collaborator${
+                summary.unmatched_collaborator_ids.length === 1 ? '' : 's'
+              })`
+            : '';
+        const auditNote = audit?.audit_log_id ? ` • Audit #${audit.audit_log_id}` : '';
+        showNotice(
+          `Synced ${formatCurrency(summary.total_tips_synced, currency)} across ${summary.entries_updated} ${
+            summary.entries_updated === 1 ? 'entry' : 'entries'
+          }${skippedNote}${unmatchedNote}${auditNote}.`,
+        );
+      } else {
+        showNotice(
+          `Synced tips for ${syncedCollaboratorsCount} ${
+            syncedCollaboratorsCount === 1 ? 'collaborator' : 'collaborators'
+          } via backend transaction.`,
+        );
+      }
     } catch (err) {
       const msg =
         err instanceof Error
           ? err.message
-          : 'Failed to persist tip synchronization to server.';
+          : 'Failed to synchronize tip allocations and settlements on server.';
       setErrorNotice(msg);
       throw err;
     }
@@ -343,7 +355,18 @@ export const PayrollTipsView: React.FC<PayrollTipsViewProps> = ({
         isLoading={isLoading}
         currency={currency}
         isPersistent={false}
-      />
+      >
+        <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-zinc-300 cursor-pointer select-none pl-1">
+          <input
+            type="checkbox"
+            checked={overrideExistingTips}
+            onChange={(e) => setOverrideExistingTips(e.target.checked)}
+            data-testid="tips-override-existing-checkbox"
+            className="rounded border-zinc-600 bg-zinc-800 text-[#ae001a] focus:ring-[#ae001a] cursor-pointer"
+          />
+          <span>Override manual tips</span>
+        </label>
+      </PayrollTipsQuickLaunch>
 
       {/* ── Persistent Lower Navigation Bar (NavHub) ────────────────────── */}
       <PayrollNavHub

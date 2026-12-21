@@ -180,7 +180,22 @@ function normalizeCollaboratorRecord(raw: Collaborator | Record<string, unknown>
   };
 }
 
-function normalizeShiftRecord(raw: ShiftAssignment | Record<string, unknown>): ShiftAssignment {
+function isSoftDeletedRecord(raw: ShiftAssignment | Record<string, unknown>): boolean {
+  const item = raw as Record<string, unknown>;
+  const status = String(item.status ?? '').toLowerCase();
+  if (status === 'deleted' || status === 'cancelled' || status === 'canceled') return true;
+  const nestedShift = item.shift as { status?: unknown } | undefined;
+  const shiftStatus = String(nestedShift?.status ?? '').toLowerCase();
+  if (shiftStatus === 'deleted' || shiftStatus === 'cancelled' || shiftStatus === 'canceled') {
+    return true;
+  }
+  return false;
+}
+
+function normalizeShiftRecord(
+  raw: ShiftAssignment | Record<string, unknown>,
+  source: 'assignment' | 'shift' = 'shift',
+): ShiftAssignment {
   const item = raw as Record<string, unknown>;
   // Already in UI ShiftAssignment shape (e.g. unit test mocks)
   if (typeof item.date === 'string' && typeof item.collaboratorName === 'string') {
@@ -188,8 +203,15 @@ function normalizeShiftRecord(raw: ShiftAssignment | Record<string, unknown>): S
   }
 
   const nestedCollab = item.collaborator as { id?: number | string; name?: string; role?: string } | undefined;
-  const startRaw = (item.startTime ?? item.start_time) as string | undefined;
-  const endRaw = (item.endTime ?? item.end_time) as string | undefined;
+  const nestedShift = item.shift as
+    | { id?: number | string; status?: string; startTime?: string; start_time?: string; endTime?: string; end_time?: string; role?: string }
+    | undefined;
+  const startRaw = (item.startTime ?? item.start_time ?? nestedShift?.startTime ?? nestedShift?.start_time) as
+    | string
+    | undefined;
+  const endRaw = (item.endTime ?? item.end_time ?? nestedShift?.endTime ?? nestedShift?.end_time) as
+    | string
+    | undefined;
   const date = toLocalDateYmd(startRaw);
   const startTime = formatIsoTo12Hour(startRaw);
   const endTime = endRaw ? formatIsoTo12Hour(endRaw) : '05:00 PM';
@@ -202,7 +224,7 @@ function normalizeShiftRecord(raw: ShiftAssignment | Record<string, unknown>): S
     hours = 8;
   }
 
-  const rawStatus = String(item.status ?? 'active').toLowerCase();
+  const rawStatus = String(item.status ?? nestedShift?.status ?? 'active').toLowerCase();
   const uiStatus: ShiftAssignment['status'] =
     rawStatus === 'draft'
       ? 'draft'
@@ -212,13 +234,24 @@ function normalizeShiftRecord(raw: ShiftAssignment | Record<string, unknown>): S
       ? 'confirmed'
       : 'published';
 
-  const rawRole = String(item.roleDuringShift ?? item.role ?? nestedCollab?.role ?? 'Staff');
+  const rawRole = String(
+    item.roleDuringShift ?? item.role ?? nestedShift?.role ?? nestedCollab?.role ?? 'Staff',
+  );
   const displayRole = rawRole.charAt(0).toUpperCase() + rawRole.slice(1);
 
+  const resolvedShiftId = String(item.shiftId ?? item.shift_id ?? nestedShift?.id ?? item.id ?? '');
+  const assignmentId =
+    source === 'assignment' && item.id != null ? String(item.id) : undefined;
+
   return {
-    id: String(item.shiftId ?? item.id ?? ''),
-    collaboratorId: String(item.collaboratorId ?? nestedCollab?.id ?? ''),
-    collaboratorName: nestedCollab?.name || (item.collaboratorId ? `Collaborator #${item.collaboratorId}` : 'Unassigned'),
+    id: resolvedShiftId,
+    ...(assignmentId ? { assignmentId } : {}),
+    collaboratorId: String(item.collaboratorId ?? item.collaborator_id ?? nestedCollab?.id ?? ''),
+    collaboratorName:
+      nestedCollab?.name ||
+      (item.collaboratorId ?? item.collaborator_id
+        ? `Collaborator #${item.collaboratorId ?? item.collaborator_id}`
+        : 'Unassigned'),
     role: displayRole,
     department: (item.department as string | undefined) || 'Operations',
     date,
@@ -366,14 +399,28 @@ export async function fetchShiftAssignments(
     ),
   ]);
 
-  const assignmentList =
-    assignmentsRes.status === 'fulfilled'
-      ? unwrapList(assignmentsRes.value).map(normalizeShiftRecord)
-      : [];
-  const shiftList =
-    shiftsRes.status === 'fulfilled'
-      ? unwrapList(shiftsRes.value).map(normalizeShiftRecord)
-      : [];
+  const rawAssignments =
+    assignmentsRes.status === 'fulfilled' ? unwrapList(assignmentsRes.value) : [];
+  const rawShifts =
+    shiftsRes.status === 'fulfilled' ? unwrapList(shiftsRes.value) : [];
+
+  // Track shifts explicitly marked deleted so linked shift-assignments don't resurrect them
+  const deletedShiftIds = new Set<string>();
+  for (const raw of rawShifts) {
+    if (isSoftDeletedRecord(raw)) {
+      const rec = raw as unknown as Record<string, unknown>;
+      if (rec.id != null) deletedShiftIds.add(String(rec.id));
+    }
+  }
+
+  const assignmentList = rawAssignments
+    .filter((raw) => !isSoftDeletedRecord(raw))
+    .map((raw) => normalizeShiftRecord(raw, 'assignment'))
+    .filter((a) => !deletedShiftIds.has(String(a.id)));
+
+  const shiftList = rawShifts
+    .filter((raw) => !isSoftDeletedRecord(raw))
+    .map((raw) => normalizeShiftRecord(raw, 'shift'));
 
   // Merge: prefer ShiftAssignment records (which include collaborator), plus any unassigned Shifts
   const coveredShiftIds = new Set(assignmentList.map((a) => String(a.id)));
@@ -492,12 +539,124 @@ export async function updateShiftAssignment(
   return normalizeShiftRecord(unwrapItem(res));
 }
 
-export async function deleteShiftAssignment(id: string): Promise<boolean> {
-  await apiRequest<void>(
-    `/shifts/${id}`,
-    { method: 'DELETE' },
-    'Failed to delete shift assignment.',
-  );
+async function removeSingleShiftAssignment(shiftId: string, assignmentId: string): Promise<boolean> {
+  const attempts: Array<{ path: string; init: RequestInit }> = [
+    { path: `/shift-assignments/${assignmentId}`, init: { method: 'DELETE' } },
+    { path: `/shift-assignment/${assignmentId}`, init: { method: 'DELETE' } },
+    { path: `/shifts/${shiftId}/assignments/${assignmentId}`, init: { method: 'DELETE' } },
+    {
+      path: `/shift-assignments/${assignmentId}`,
+      init: { method: 'PATCH', body: JSON.stringify({ status: 'deleted' }) },
+    },
+    {
+      path: `/shift-assignments/${assignmentId}`,
+      init: { method: 'PUT', body: JSON.stringify({ status: 'deleted' }) },
+    },
+  ];
+
+  let lastNon404Error: unknown = null;
+  for (const attempt of attempts) {
+    try {
+      await apiRequest<void>(
+        attempt.path,
+        attempt.init,
+        `Failed to remove shift assignment #${assignmentId}.`,
+      );
+      return true;
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 404 || err.status === 405)) {
+        continue;
+      }
+      lastNon404Error = err;
+    }
+  }
+
+  if (lastNon404Error) {
+    throw lastNon404Error;
+  }
+  return false;
+}
+
+export async function deleteShiftAssignment(
+  id: string,
+  assignmentId?: string,
+): Promise<boolean> {
+  // 1. Discover every active shift-assignment linked to this shift (by prop, filtered query, full list, or embedded on /shifts/:id)
+  const assignmentIdsToDelete = new Set<string>();
+  if (assignmentId) assignmentIdsToDelete.add(String(assignmentId));
+
+  const collectFromList = (rows: Array<Record<string, unknown>>, matchAll = false) => {
+    for (const raw of rows) {
+      if (isSoftDeletedRecord(raw)) continue;
+      const nestedShift = raw.shift as { id?: number | string } | undefined;
+      const linkedShiftId = String(raw.shiftId ?? raw.shift_id ?? nestedShift?.id ?? '');
+      const rawId = raw.id ?? raw.assignmentId ?? raw.shiftAssignmentId;
+      if ((matchAll || linkedShiftId === String(id)) && rawId != null) {
+        assignmentIdsToDelete.add(String(rawId));
+      }
+    }
+  };
+
+  const discoveryCalls: Array<{ path: string; matchAll: boolean }> = [
+    { path: `/shift-assignments?shiftId=${encodeURIComponent(id)}&limit=50`, matchAll: true },
+    { path: '/shift-assignments?limit=50', matchAll: false },
+    { path: '/shift-assignments?limit=100', matchAll: false },
+  ];
+
+  for (const call of discoveryCalls) {
+    try {
+      const rawList = await apiRequest<MaybeEnvelopedList<Record<string, unknown>>>(
+        call.path,
+        { method: 'GET' },
+        '',
+      );
+      collectFromList(unwrapList(rawList), call.matchAll);
+      if (assignmentIdsToDelete.size > 0) break;
+    } catch {
+      // Try next discovery query
+    }
+  }
+
+  // Fallback: inspect GET /shifts/:id in case assignments are embedded on the shift entity
+  if (assignmentIdsToDelete.size === 0) {
+    try {
+      const shiftDetail = await apiRequest<MaybeEnvelopedItem<Record<string, unknown>>>(
+        `/shifts/${id}`,
+        { method: 'GET' },
+        '',
+      );
+      const unwrapped = unwrapItem(shiftDetail) as Record<string, unknown> | undefined;
+      const embedded = (unwrapped?.shiftAssignments ??
+        unwrapped?.shift_assignments ??
+        unwrapped?.assignments) as Array<Record<string, unknown>> | undefined;
+      if (Array.isArray(embedded)) {
+        collectFromList(embedded, true);
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  // 2. Remove every linked assignment before deleting /shifts/:id
+  let deletedAnyAssignment = false;
+  for (const aId of assignmentIdsToDelete) {
+    const removed = await removeSingleShiftAssignment(id, aId);
+    if (removed) deletedAnyAssignment = true;
+  }
+
+  // 3. Delete the parent operational shift (/shifts/:id)
+  try {
+    await apiRequest<void>(
+      `/shifts/${id}`,
+      { method: 'DELETE' },
+      'Failed to delete shift.',
+    );
+  } catch (err) {
+    if (deletedAnyAssignment && err instanceof ApiError && err.status === 404) {
+      return true;
+    }
+    throw err;
+  }
   return true;
 }
 

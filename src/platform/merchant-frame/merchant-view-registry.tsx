@@ -48,6 +48,11 @@ import { CashShiftsView } from '@/modules/restaurant-operations/cash-drawers/vie
 import { CashTransactionsView } from '@/modules/restaurant-operations/cash-drawers/views/CashTransactionsView';
 import { CashMovementsView } from '@/modules/restaurant-operations/cash-drawers/views/CashMovementsView';
 import { CashDrawerHistoryView } from '@/modules/restaurant-operations/cash-drawers/views/CashDrawerHistoryView';
+import { OrdersManagementView } from '@/modules/restaurant-operations/pos/views/OrdersManagementView';
+import { OrderItemsView } from '@/modules/restaurant-operations/pos/views/OrderItemsView';
+import { OrderItemModifiersView } from '@/modules/restaurant-operations/pos/views/OrderItemModifiersView';
+import { OrderDiscountsView } from '@/modules/restaurant-operations/pos/views/OrderDiscountsView';
+import { OrderTaxesView } from '@/modules/restaurant-operations/pos/views/OrderTaxesView';
 import { OrderPaymentsView } from '@/modules/restaurant-operations/pos/views/OrderPaymentsView';
 import { PaymentGatewayConfigsView } from '@/modules/restaurant-operations/pos/views/PaymentGatewayConfigsView';
 import { PaymentTerminalsView } from '@/modules/restaurant-operations/pos/views/PaymentTerminalsView';
@@ -125,6 +130,7 @@ import { PayrollAdjustmentsView } from '@/components/MerchantFrame/views/finance
 import { PayrollTaxDetailView } from '@/components/MerchantFrame/views/finance-hr/payrolls/PayrollTaxDetailView';
 import { PayrollTimeSyncView } from '@/components/MerchantFrame/views/finance-hr/payrolls/PayrollTimeSyncView';
 import { PayrollTipsView } from '@/components/MerchantFrame/views/finance-hr/payrolls/PayrollTipsView';
+import { PayrollDisbursementsView } from '@/components/MerchantFrame/views/finance-hr/payrolls/PayrollDisbursementsView';
 import { MarketingCampaignsView } from '@/components/MerchantFrame/views/growth/marketing/MarketingCampaignsView';
 import { MarketingAutomationActionsView } from '@/components/MerchantFrame/views/growth/marketing/MarketingAutomationActionsView';
 import { MarketingAutomationsView } from '@/components/MerchantFrame/views/growth/marketing/MarketingAutomationsView';
@@ -416,7 +422,22 @@ view('cash-transactions', (ctx) => <CashTransactionsView onNavigate={ctx.onNavig
 view('cash-movements', (ctx) => <CashMovementsView onNavigate={ctx.onNavigate} />);
 view('cash-drawer-history', (ctx) => <CashDrawerHistoryView onNavigate={ctx.onNavigate} />);
 
-// ---- POS: cobros con tarjeta ----
+// ---- POS: pedidos, líneas y cobros con tarjeta ----
+view(['orders', 'pos-orders'], (ctx) => (
+  <OrdersManagementView onNavigate={ctx.navigateToFeature} merchantId={merchantId()} />
+));
+view(['order-items', 'pos-order-items'], (ctx) => (
+  <OrderItemsView onNavigate={ctx.navigateToFeature} />
+));
+view(['order-item-modifiers', 'pos-order-item-modifiers'], (ctx) => (
+  <OrderItemModifiersView onNavigate={ctx.navigateToFeature} />
+));
+view(['order-discounts', 'pos-order-discounts'], (ctx) => (
+  <OrderDiscountsView onNavigate={ctx.navigateToFeature} />
+));
+view(['order-taxes', 'pos-order-taxes'], (ctx) => (
+  <OrderTaxesView onNavigate={ctx.navigateToFeature} />
+));
 view('order-payments', (ctx) => <OrderPaymentsView onNavigate={ctx.onNavigate} />);
 view('payment-gateway-configs', (ctx) => <PaymentGatewayConfigsView onNavigate={ctx.onNavigate} />);
 view('payment-terminals', (ctx) => <PaymentTerminalsView onNavigate={ctx.onNavigate} />);
@@ -616,7 +637,7 @@ view([
   '/dashboard/payroll-time-sync',
   '/payrolls/time-sync',
 ], (ctx) => (
-  <PayrollTimeSyncView onNavigate={ctx.onNavigate} />
+  <PayrollTimeSyncView onNavigate={ctx.onNavigate} merchantId={merchantId()} />
 ));
 view([
   'payroll-tips',
@@ -643,6 +664,19 @@ view([
   '/finance-hr/payrolls/tax',
 ], (ctx) => (
   <PayrollTaxDetailView onNavigate={ctx.onNavigate} />
+));
+view([
+  'payroll-disbursements',
+  'payrolls-disbursements',
+  'bank-disbursements',
+  'disbursements',
+  '/finance-hr/payrolls/disbursements',
+  '/dashboard/payroll-disbursements',
+  '/payrolls/disbursements',
+  '/finance-hr/payrolls/bank-disbursements',
+  '/finance-hr/payrolls/ach',
+], (ctx) => (
+  <PayrollDisbursementsView onNavigate={ctx.onNavigate} />
 ));
 view('reservations', (ctx) => <ReservationsView onNavigate={ctx.onNavigate} merchantId={merchantId()} />);
 view('reservation-tables', (ctx) => <ReservationTablesView onNavigate={ctx.onNavigate} merchantId={merchantId()} />);
