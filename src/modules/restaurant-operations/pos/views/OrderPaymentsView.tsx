@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppModal } from '@/shared/components/AppModal';
 import { Toast, type ToastState } from '@/shared/components/Toast';
+import { ModuleNavHubBar } from '@/platform/merchant-frame/layout/ModuleNavHubBar';
+import { navHubById } from '@/platform/navigation/module-nav-hubs';
 import {
   chargeCard,
   getCheckoutOptions,
@@ -12,6 +14,28 @@ import {
   voidTransaction,
   type TransactionsPage,
 } from '@/modules/restaurant-operations/pos/api/payments';
+import {
+  createOrderPayment,
+  listOrderPayments,
+  listSettlementOrders,
+  syncOrderPaymentSettlement,
+} from '@/modules/restaurant-operations/pos/api/order-payments';
+import {
+  calculateOrderPaymentsSummary,
+  cascadeRemovePaymentsForOrder,
+  formatPaymentOrderLabel,
+  recalculateOrderAfterPayment,
+} from '@/modules/restaurant-operations/pos/lib/order-payments-format';
+import { ORDER_DELETED_EVENT } from '@/modules/restaurant-operations/pos/lib/order-taxes-format';
+import { formatCurrency } from '@/modules/restaurant-operations/pos/lib/orders-format';
+import type {
+  CreateOrderPaymentPayload,
+  OrderPaymentOrderRef,
+  PosOrderPayment,
+} from '@/modules/restaurant-operations/pos/types/order-payments';
+import { OrderPaymentsLedgerSection } from '@/modules/restaurant-operations/pos/views/OrderPaymentsLedgerSection';
+import { RecordOrderPaymentModal } from '@/modules/restaurant-operations/pos/views/RecordOrderPaymentModal';
+import { PosQuickLaunch } from '@/modules/restaurant-operations/pos/views/PosQuickLaunch';
 import { CardField, type CardFieldHandle } from '@/modules/restaurant-operations/pos/lib/card-fields';
 import {
   canRefund,
@@ -709,15 +733,35 @@ const DetailModal: React.FC<DetailModalProps> = ({ tx, related, allowReverse, on
 
 const TX_STATUSES: PaymentTransactionStatus[] = ['pending', 'paid', 'failed', 'partially_refunded', 'refunded', 'voided', 'succeeded'];
 const PAGE_SIZE = 10;
+const POS_HUB_ID = 'pos-hub';
+const POS_HUB_LABEL = 'POS COMMAND HUB';
 
 interface OrderPaymentsViewProps {
   onNavigate?: (view: string) => void;
+  /**
+   * MerchantFrame already mounts the persistent bottom `ModuleNavHubBar` for all POS screens.
+   * Set `showNavHub={true}` only when rendering `OrderPaymentsView` standalone outside MerchantFrame.
+   */
+  showNavHub?: boolean;
 }
 
-export const OrderPaymentsView: React.FC<OrderPaymentsViewProps> = ({ onNavigate }) => {
+export const OrderPaymentsView: React.FC<OrderPaymentsViewProps> = ({
+  onNavigate,
+  showNavHub = false,
+}) => {
   const [options, setOptions] = useState<CheckoutOptions | null>(null);
   const [orders, setOrders] = useState<PayableOrder[]>([]);
   const [ordersLoading, setOrdersLoading] = useState(true);
+  const [settlementOrders, setSettlementOrders] = useState<OrderPaymentOrderRef[]>([]);
+  const [orderPayments, setOrderPayments] = useState<PosOrderPayment[]>([]);
+  const [orderPaymentsLoading, setOrderPaymentsLoading] = useState(true);
+  const [recordModal, setRecordModal] = useState<{
+    open: boolean;
+    defaultOrderId?: number;
+    refundSource?: PosOrderPayment | null;
+  }>({ open: false });
+  const [recordSubmitting, setRecordSubmitting] = useState(false);
+  const [recordError, setRecordError] = useState<string | null>(null);
   const [page, setPage] = useState<TransactionsPage | null>(null);
   const [txLoading, setTxLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -735,6 +779,14 @@ export const OrderPaymentsView: React.FC<OrderPaymentsViewProps> = ({ onNavigate
   const [voiding, setVoiding] = useState<PaymentTransaction | null>(null);
   const allowReverse = useMemo(() => canReversePayments(), []);
   const txRequest = useRef(0);
+  const orderLookupMap = useMemo(
+    () => new Map(settlementOrders.map((o) => [o.id, o])),
+    [settlementOrders],
+  );
+  const orderLookupRef = useRef(orderLookupMap);
+  useEffect(() => {
+    orderLookupRef.current = orderLookupMap;
+  }, [orderLookupMap]);
 
   useEffect(() => {
     if (!toast) return undefined;
@@ -742,14 +794,45 @@ export const OrderPaymentsView: React.FC<OrderPaymentsViewProps> = ({ onNavigate
     return () => clearTimeout(t);
   }, [toast]);
 
+  // Reactive CASCADE delete when a parent Order is deleted
+  useEffect(() => {
+    const handleOrderDeleted = (event: Event) => {
+      const detailObj = (event as CustomEvent<{ orderId?: number }>).detail;
+      const deletedId = Number(detailObj?.orderId);
+      if (!Number.isInteger(deletedId) || deletedId <= 0) return;
+      setOrderPayments((prev) => cascadeRemovePaymentsForOrder(prev, deletedId));
+      setSettlementOrders((prev) => prev.filter((o) => o.id !== deletedId));
+      setOrders((prev) => prev.filter((o) => o.id !== deletedId));
+    };
+    window.addEventListener(ORDER_DELETED_EVENT, handleOrderDeleted);
+    return () => window.removeEventListener(ORDER_DELETED_EVENT, handleOrderDeleted);
+  }, []);
+
   const loadOrders = useCallback(async () => {
     setOrdersLoading(true);
     try {
-      setOrders(await getPayableOrders());
+      const [payable, allOrders] = await Promise.all([
+        getPayableOrders(),
+        listSettlementOrders(),
+      ]);
+      setOrders(payable);
+      setSettlementOrders(allOrders);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Failed to load orders');
     } finally {
       setOrdersLoading(false);
+    }
+  }, []);
+
+  const loadOrderPayments = useCallback(async () => {
+    setOrderPaymentsLoading(true);
+    try {
+      const result = await listOrderPayments({ limit: 50 }, orderLookupRef.current);
+      setOrderPayments(result.data);
+    } catch {
+      // Non-fatal: card payment processing remains available even if /order-payments is unavailable
+    } finally {
+      setOrderPaymentsLoading(false);
     }
   }, []);
 
@@ -784,7 +867,8 @@ export const OrderPaymentsView: React.FC<OrderPaymentsViewProps> = ({ onNavigate
   useEffect(() => {
     void loadOptions();
     void loadOrders();
-  }, [loadOptions, loadOrders]);
+    void loadOrderPayments();
+  }, [loadOptions, loadOrders, loadOrderPayments]);
 
   useEffect(() => {
     const t = setTimeout(() => void loadTransactions(), orderFilter ? 300 : 0);
@@ -792,8 +876,81 @@ export const OrderPaymentsView: React.FC<OrderPaymentsViewProps> = ({ onNavigate
   }, [loadTransactions, orderFilter]);
 
   const refreshAll = useCallback(async () => {
-    await Promise.all([loadOrders(), loadTransactions()]);
-  }, [loadOrders, loadTransactions]);
+    await Promise.all([loadOrders(), loadOrderPayments(), loadTransactions()]);
+  }, [loadOrders, loadOrderPayments, loadTransactions]);
+
+  const handleRecordOrderPayment = async (payload: CreateOrderPaymentPayload) => {
+    setRecordSubmitting(true);
+    setRecordError(null);
+    try {
+      const created = await createOrderPayment(payload, orderLookupRef.current);
+      const targetOrder = orderLookupRef.current.get(payload.orderId) ?? null;
+
+      let updatedOrder: OrderPaymentOrderRef | null = null;
+      if (targetOrder) {
+        const nextOrder = recalculateOrderAfterPayment(targetOrder, {
+          amount: payload.amount,
+          tipAmount: payload.tipAmount,
+          isRefund: payload.isRefund,
+        });
+        updatedOrder = nextOrder;
+
+        try {
+          await syncOrderPaymentSettlement(payload.orderId, {
+            paidTotal: nextOrder.paidTotal,
+            balanceDue: nextOrder.balanceDue,
+            tipTotal: nextOrder.tipTotal,
+            total: nextOrder.total,
+            isPaid: nextOrder.isPaid,
+            businessStatus: nextOrder.businessStatus,
+          });
+        } catch {
+          // Non-fatal if backend already synced order balance inside POST /order-payments
+        }
+
+        setSettlementOrders((prev) =>
+          prev.map((o) => (o.id === payload.orderId ? nextOrder : o)),
+        );
+        setOrders((prev) =>
+          nextOrder.isPaid || nextOrder.balanceDue <= 0
+            ? prev.filter((o) => o.id !== payload.orderId)
+            : prev.map((o) =>
+                o.id === payload.orderId
+                  ? {
+                      ...o,
+                      total: nextOrder.total,
+                      paidTotal: nextOrder.paidTotal,
+                      balanceDue: nextOrder.balanceDue,
+                      isPaid: nextOrder.isPaid,
+                    }
+                  : o,
+              ),
+        );
+      }
+
+      setOrderPayments((prev) => [
+        updatedOrder ? { ...created, order: updatedOrder } : created,
+        ...prev.map((p) =>
+          updatedOrder && p.orderId === payload.orderId ? { ...p, order: updatedOrder } : p,
+        ),
+      ]);
+      setRecordModal({ open: false });
+      setToast({
+        message: payload.isRefund
+          ? `Refund of ${formatCurrency(created.amount, currency)} recorded for Order ${formatPaymentOrderLabel(created)}.`
+          : `Payment of ${formatCurrency(created.amount, currency)}${
+              created.tipAmount > 0 ? ` (+${formatCurrency(created.tipAmount, currency)} tip)` : ''
+            } recorded for Order ${formatPaymentOrderLabel(created)}.`,
+        type: 'success',
+      });
+    } catch (err) {
+      setRecordError(
+        err instanceof Error ? err.message : 'Failed to record order payment.',
+      );
+    } finally {
+      setRecordSubmitting(false);
+    }
+  };
 
   const openDetail = async (tx: PaymentTransaction) => {
     setDetail(tx);
@@ -830,6 +987,11 @@ export const OrderPaymentsView: React.FC<OrderPaymentsViewProps> = ({ onNavigate
   const totalPages = page?.paginationMeta.totalPages ?? 1;
   const currency = options?.defaultCurrency ?? 'USD';
   const noGateway = options !== null && options.configs.length === 0;
+  const posHub = useMemo(() => navHubById(POS_HUB_ID), []);
+  const settlementSummary = useMemo(
+    () => calculateOrderPaymentsSummary(orderPayments, orders),
+    [orderPayments, orders],
+  );
 
   if (loadError && !options && !page) {
     return (
@@ -854,7 +1016,172 @@ export const OrderPaymentsView: React.FC<OrderPaymentsViewProps> = ({ onNavigate
   }
 
   return (
-    <div className="flex flex-col gap-6 animate-fade-in text-left">
+    <div className="flex flex-col gap-6 animate-fade-in text-left font-poppins" data-testid="order-payments-view">
+      {/* ── Secondary Header: ORDER PAYMENTS & SETTLEMENTS ── */}
+      <header
+        data-testid="order-payments-secondary-header"
+        className="bg-white border border-[#e8e2d8] rounded-xl shadow-sm overflow-hidden w-full"
+      >
+        <div className="px-5 sm:px-6 pt-5 pb-4 flex flex-col lg:flex-row lg:items-start justify-between gap-4 border-b border-[#e8e2d8]">
+          <div className="min-w-0 flex-1">
+            {onNavigate && (
+              <button
+                type="button"
+                onClick={() => onNavigate(POS_HUB_ID)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 -ml-1 mb-2.5 rounded text-[10.5px] font-bold uppercase tracking-widest text-[#ae001a] hover:bg-[#ae001a] hover:text-white transition-colors duration-200 cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                  arrow_back
+                </span>
+                {POS_HUB_LABEL}
+              </button>
+            )}
+            <nav
+              aria-label="Order payments breadcrumbs"
+              data-testid="order-payments-breadcrumbs"
+              className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#5f5e5e]"
+            >
+              <span>Restaurant Operations</span>
+              <span className="text-[#8a8880]" aria-hidden="true">/</span>
+              {onNavigate ? (
+                <button
+                  type="button"
+                  onClick={() => onNavigate(POS_HUB_ID)}
+                  className="hover:text-[#ae001a] transition-colors cursor-pointer"
+                >
+                  Point of Sale
+                </button>
+              ) : (
+                <span>Point of Sale</span>
+              )}
+              <span className="text-[#8a8880]" aria-hidden="true">/</span>
+              <span className="text-[#ae001a] font-black" aria-current="page">
+                Order Payments &amp; Settlements
+              </span>
+            </nav>
+
+            <div className="flex items-center gap-3 mt-2">
+              <div className="w-10 h-10 rounded-lg bg-red-50 text-[#ae001a] border border-red-100 flex items-center justify-center shrink-0">
+                <span className="material-symbols-outlined text-2xl" aria-hidden="true">
+                  credit_card
+                </span>
+              </div>
+              <div className="min-w-0">
+                <h1
+                  data-testid="order-payments-header-title"
+                  className="text-xl sm:text-2xl font-black text-[#1d1c17] tracking-tight uppercase leading-tight"
+                >
+                  ORDER PAYMENTS &amp; SETTLEMENTS
+                </h1>
+                <p className="text-xs sm:text-sm text-[#5f5e5e] mt-0.5 max-w-3xl leading-relaxed">
+                  Process cash, card, online, and QR tenders, dispatch sales to counter terminals,
+                  track payment-level tips, issue refunds, and settle outstanding order balances in
+                  real time.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0 self-start lg:self-center">
+            {onNavigate && (
+              <button
+                type="button"
+                onClick={() => onNavigate('cash-drawers')}
+                className={`${SECONDARY_BUTTON} rounded flex items-center gap-1.5 cursor-pointer`}
+              >
+                <span className="material-symbols-outlined text-base" aria-hidden="true">
+                  point_of_sale
+                </span>
+                Cash Drawers
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Settlement KPI Strip */}
+        <section
+          aria-label="Order payments settlement summary"
+          data-testid="order-payments-kpi-strip"
+          className="px-5 sm:px-6 py-4 grid grid-cols-2 xl:grid-cols-4 gap-3 bg-[#fef9f1]/60"
+        >
+          <div
+            data-testid="kpi-payments-collected"
+            className="bg-[#222222] text-white rounded-lg border-t-4 border-emerald-500 p-3.5 flex flex-col justify-between gap-1.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                Collected Tenders
+              </span>
+              <span className="material-symbols-outlined text-[18px] text-zinc-400" aria-hidden="true">
+                payments
+              </span>
+            </div>
+            <div className="text-xl font-extrabold tabular-nums text-emerald-300">
+              {formatCurrency(settlementSummary.grossCollected, currency)}
+            </div>
+            <div className="text-[10.5px] text-zinc-400">
+              {settlementSummary.totalPaymentsCount} settlement entries
+            </div>
+          </div>
+
+          <div
+            data-testid="kpi-payments-tips"
+            className="bg-[#222222] text-white rounded-lg border-t-4 border-blue-500 p-3.5 flex flex-col justify-between gap-1.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                Tips Collected
+              </span>
+              <span className="material-symbols-outlined text-[18px] text-zinc-400" aria-hidden="true">
+                volunteer_activism
+              </span>
+            </div>
+            <div className="text-xl font-extrabold tabular-nums text-blue-300">
+              {formatCurrency(settlementSummary.tipsCollected, currency)}
+            </div>
+            <div className="text-[10.5px] text-zinc-400">Synced to orders.tip_total</div>
+          </div>
+
+          <div
+            data-testid="kpi-payments-refunds"
+            className="bg-[#222222] text-white rounded-lg border-t-4 border-purple-500 p-3.5 flex flex-col justify-between gap-1.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                Refunds Issued
+              </span>
+              <span className="material-symbols-outlined text-[18px] text-zinc-400" aria-hidden="true">
+                currency_exchange
+              </span>
+            </div>
+            <div className="text-xl font-extrabold tabular-nums">
+              {formatCurrency(settlementSummary.refundsIssued, currency)}
+            </div>
+            <div className="text-[10.5px] text-zinc-400">Marked is_refund = true</div>
+          </div>
+
+          <div
+            data-testid="kpi-payments-balance-due"
+            className="bg-[#222222] text-white rounded-lg border-t-4 border-[#ae001a] p-3.5 flex flex-col justify-between gap-1.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                Open Balance Due
+              </span>
+              <span className="material-symbols-outlined text-[18px] text-zinc-400" aria-hidden="true">
+                account_balance_wallet
+              </span>
+            </div>
+            <div className="text-xl font-extrabold tabular-nums text-amber-300">
+              {formatCurrency(settlementSummary.openOrdersBalanceDue, currency)}
+            </div>
+            <div className="text-[10.5px] text-zinc-400">
+              {orders.length} {orders.length === 1 ? 'order' : 'orders'} awaiting payment
+            </div>
+          </div>
+        </section>
+      </header>
+
       {noGateway && (
         <div className="bg-amber-50 border border-amber-300 p-4 rounded flex flex-wrap items-center justify-between gap-3" role="status">
           <div className="text-sm text-amber-800">
@@ -932,6 +1259,18 @@ export const OrderPaymentsView: React.FC<OrderPaymentsViewProps> = ({ onNavigate
                       <div className="flex justify-end gap-2">
                         <button
                           type="button"
+                          onClick={() => {
+                            setRecordError(null);
+                            setRecordModal({ open: true, defaultOrderId: order.id, refundSource: null });
+                          }}
+                          aria-label={`Record payment for order ${orderLabel(order)}`}
+                          className={`${SECONDARY_BUTTON} flex items-center gap-1.5 hover:text-[#ae001a]`}
+                        >
+                          <span aria-hidden="true" className="material-symbols-outlined text-base">payments</span>
+                          Record tender
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => setCharging(order)}
                           disabled={!options || noGateway}
                           aria-label={`Charge card for order ${orderLabel(order)}`}
@@ -960,6 +1299,21 @@ export const OrderPaymentsView: React.FC<OrderPaymentsViewProps> = ({ onNavigate
           </table>
         </div>
       </section>
+
+      {/* Order Payments & Multi-Method Settlements Ledger (order_payments) */}
+      <OrderPaymentsLedgerSection
+        payments={orderPayments}
+        loading={orderPaymentsLoading}
+        currency={currency}
+        onOpenRecordModal={() => {
+          setRecordError(null);
+          setRecordModal({ open: true, refundSource: null });
+        }}
+        onRefundPayment={(payment) => {
+          setRecordError(null);
+          setRecordModal({ open: true, defaultOrderId: payment.orderId, refundSource: payment });
+        }}
+      />
 
       {/* Historial */}
       <section className="flex flex-col gap-4" aria-label="Payment transactions">
@@ -1165,6 +1519,35 @@ export const OrderPaymentsView: React.FC<OrderPaymentsViewProps> = ({ onNavigate
         </div>
       </section>
 
+      {/* Bottom-Anchored Quick Launch Bar (Checkout & Cash Drawer Operations) */}
+      <PosQuickLaunch activeModule="order-payments" onNavigate={onNavigate} includeCashDrawers />
+
+      {/* Optional Standalone Bottom NavHub */}
+      {showNavHub && posHub && (
+        <ModuleNavHubBar
+          hub={posHub}
+          currentFeatureId="order-payments"
+          onNavigate={(featureId) => onNavigate?.(featureId)}
+        />
+      )}
+
+      {recordModal.open && (
+        <RecordOrderPaymentModal
+          orders={settlementOrders}
+          defaultOrderId={recordModal.defaultOrderId}
+          refundSource={recordModal.refundSource ?? null}
+          currency={currency}
+          submitting={recordSubmitting}
+          error={recordError}
+          onCancel={() => {
+            if (!recordSubmitting) {
+              setRecordModal({ open: false });
+              setRecordError(null);
+            }
+          }}
+          onSubmit={(payload) => void handleRecordOrderPayment(payload)}
+        />
+      )}
       {charging && options && (
         <ChargeCardModal
           order={charging}
