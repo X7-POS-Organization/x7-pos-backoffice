@@ -20,6 +20,8 @@ export interface ShiftTemplatePreset {
 
 export interface ShiftAssignment {
   id: string;
+  /** Optional ID from `/shift-assignments` when distinct from the parent `/shifts` ID. */
+  assignmentId?: string;
   collaboratorId: string;
   collaboratorName: string;
   role: CollaboratorRole;
