@@ -13,6 +13,8 @@ import {
   LOYALTY_PROGRAM_FORM_ROUNDING_OPTIONS,
   computeEarnedLoyaltyPoints,
   formatProgramCurrency,
+  formatRateNumber,
+  getProgramActiveEarnRule,
   getProgramEarnRatePercent,
   getProgramMinPointsToRedeem,
   getProgramPointsPerCurrency,
@@ -137,24 +139,37 @@ const LoyaltyProgramSetupDrawerContent: React.FC<DrawerContentProps> = ({
 
   const livePreview = useMemo(() => {
     const parsedPointsPerCurrency = Number(pointsPerCurrency);
+    const safePointsPerCurrency = Number.isFinite(parsedPointsPerCurrency)
+      ? parsedPointsPerCurrency
+      : 0;
     const parsedRedeemRatio = Number(redeemPointsPerCurrency);
     const parsedEarnRate =
       earnRatePercent.trim() !== '' ? Number(earnRatePercent) : null;
+    const safeEarnRate =
+      parsedEarnRate !== null && Number.isFinite(parsedEarnRate)
+        ? parsedEarnRate
+        : null;
 
-    const earnedForTen = computeEarnedLoyaltyPoints(
-      10,
-      {
-        earn_rate_percent:
-          parsedEarnRate !== null && Number.isFinite(parsedEarnRate)
-            ? parsedEarnRate
-            : null,
-        points_per_currency: Number.isFinite(parsedPointsPerCurrency)
-          ? parsedPointsPerCurrency
-          : 0,
-        points_rounding_mode: roundingMode,
-      },
-      1,
-    );
+    const previewProgram = {
+      earn_rate_percent: safeEarnRate,
+      points_per_currency: safePointsPerCurrency,
+      points_rounding_mode: roundingMode,
+    };
+
+    const activeEarnRule = getProgramActiveEarnRule(previewProgram);
+    const isEarnRateOverride = activeEarnRule.mode === 'EARN_RATE_PERCENT';
+    const formattedEarnRate =
+      isEarnRateOverride && safeEarnRate !== null
+        ? formatRateNumber(safeEarnRate)
+        : null;
+
+    const earnedForTen = computeEarnedLoyaltyPoints(10, previewProgram, 1);
+    const earnedForHundred = computeEarnedLoyaltyPoints(100, previewProgram, 1);
+
+    const activeRuleSourceLabel =
+      isEarnRateOverride && formattedEarnRate !== null
+        ? `Earn Rate ${formattedEarnRate}%`
+        : `${formatRateNumber(safePointsPerCurrency)} pts per $1`;
 
     const hundredPointsCurrencyValue =
       Number.isFinite(parsedRedeemRatio) && parsedRedeemRatio > 0
@@ -163,6 +178,10 @@ const LoyaltyProgramSetupDrawerContent: React.FC<DrawerContentProps> = ({
 
     return {
       earnedForTen,
+      earnedForHundred,
+      isEarnRateOverride,
+      formattedEarnRate,
+      activeRuleSourceLabel,
       hundredPointsFormatted:
         hundredPointsCurrencyValue !== null
           ? formatProgramCurrency(hundredPointsCurrencyValue)
@@ -187,16 +206,20 @@ const LoyaltyProgramSetupDrawerContent: React.FC<DrawerContentProps> = ({
       return;
     }
 
+    const isPointsLocked = livePreview.isEarnRateOverride;
     const trimmedPoints = pointsPerCurrency.trim();
-    const parsedPoints = Number(trimmedPoints);
-    if (
-      trimmedPoints === '' ||
-      !Number.isFinite(parsedPoints) ||
-      parsedPoints < 0
-    ) {
+    const rawParsedPoints = Number(trimmedPoints);
+    const isPointsValid =
+      trimmedPoints !== '' &&
+      Number.isFinite(rawParsedPoints) &&
+      rawParsedPoints >= 0;
+
+    if (!isPointsLocked && !isPointsValid) {
       setError('Points per currency must be a number greater than or equal to 0.');
       return;
     }
+
+    const parsedPoints = isPointsValid ? rawParsedPoints : 0;
 
     const trimmedRedeem = redeemPointsPerCurrency.trim();
     const parsedRedeem = Number(trimmedRedeem);
@@ -260,7 +283,10 @@ const LoyaltyProgramSetupDrawerContent: React.FC<DrawerContentProps> = ({
           patchPayload.is_active = isActive;
         }
 
-        if (parsedPoints !== getProgramPointsPerCurrency(initialProgram)) {
+        if (
+          (!isPointsLocked || isPointsValid) &&
+          parsedPoints !== getProgramPointsPerCurrency(initialProgram)
+        ) {
           patchPayload.points_per_currency = parsedPoints;
         }
 
@@ -422,6 +448,9 @@ const LoyaltyProgramSetupDrawerContent: React.FC<DrawerContentProps> = ({
                 <span className="font-mono text-[#ae001a]">
                   {formatPoints(livePreview.earnedForTen)} pts
                 </span>{' '}
+                <span className="font-semibold text-[#5f5e5e]">
+                  ({livePreview.activeRuleSourceLabel})
+                </span>{' '}
                 · 100 pts ={' '}
                 <span className="font-mono text-[#1d1c17]">
                   {livePreview.hasValidRedeemRatio
@@ -519,25 +548,62 @@ const LoyaltyProgramSetupDrawerContent: React.FC<DrawerContentProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="flex flex-col gap-1.5">
-                <label
-                  htmlFor="program-points-per-currency"
-                  className="text-[11px] font-bold text-[#5f5e5e] uppercase tracking-wider"
-                >
-                  Points per Currency <span className="text-[#ae001a]">*</span>
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="program-points-per-currency"
+                    className="text-[11px] font-bold text-[#5f5e5e] uppercase tracking-wider"
+                  >
+                    Points per Currency
+                    {!livePreview.isEarnRateOverride && (
+                      <>
+                        {' '}
+                        <span className="text-[#ae001a]">*</span>
+                      </>
+                    )}
+                  </label>
+                  {livePreview.isEarnRateOverride ? (
+                    <span
+                      title="Ignored: Earn Rate % is set and takes precedence"
+                      className="inline-block px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-amber-100 text-amber-800 border border-amber-200 whitespace-nowrap"
+                    >
+                      OVERRIDDEN
+                    </span>
+                  ) : (
+                    <span className="inline-block px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-emerald-100 text-emerald-800 border border-emerald-200 whitespace-nowrap">
+                      ACTIVE RULE
+                    </span>
+                  )}
+                </div>
                 <input
                   id="program-points-per-currency"
                   type="number"
                   min={0}
                   step="any"
-                  required
+                  required={!livePreview.isEarnRateOverride}
                   value={pointsPerCurrency}
                   onChange={(e) => setPointsPerCurrency(e.target.value)}
-                  disabled={submitting}
+                  disabled={submitting || livePreview.isEarnRateOverride}
+                  aria-disabled={submitting || livePreview.isEarnRateOverride}
                   placeholder="e.g., 1.5"
                   data-testid="program-points-per-currency-input"
-                  className="bg-[#fcfcfb] text-[#1d1c17] px-3 py-2 border border-[#d5cfc4] rounded-lg text-xs font-mono focus:border-[#ae001a] focus:outline-none w-full"
+                  className={`px-3 py-2 border rounded-lg text-xs font-mono focus:outline-none w-full transition-colors ${
+                    livePreview.isEarnRateOverride
+                      ? 'bg-[#f4f1eb] text-[#8a8880] border-[#e2dcd1] opacity-70 cursor-not-allowed'
+                      : 'bg-[#fcfcfb] text-[#1d1c17] border-[#d5cfc4] focus:border-[#ae001a]'
+                  }`}
                 />
+                {livePreview.isEarnRateOverride &&
+                  livePreview.formattedEarnRate !== null && (
+                    <p
+                      role="status"
+                      data-testid="program-points-overridden-notice"
+                      className="text-[11px] font-medium text-amber-800 bg-amber-100 border border-amber-200 rounded-md px-2.5 py-1.5 leading-snug"
+                    >
+                      Locked while Earn Rate % is set (
+                      {livePreview.formattedEarnRate}%). Clear Earn Rate % to
+                      edit this value.
+                    </p>
+                  )}
                 <p className="text-[11px] text-[#5f5e5e]">
                   Base points awarded per $1.00 spent.
                 </p>
@@ -628,12 +694,19 @@ const LoyaltyProgramSetupDrawerContent: React.FC<DrawerContentProps> = ({
             </div>
 
             <div className="flex flex-col gap-1.5 pt-2 border-t border-[#f0ede6]">
-              <label
-                htmlFor="program-earn-rate-percent"
-                className="text-[11px] font-bold text-[#5f5e5e] uppercase tracking-wider"
-              >
-                Earn Rate % (Optional)
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="program-earn-rate-percent"
+                  className="text-[11px] font-bold text-[#5f5e5e] uppercase tracking-wider"
+                >
+                  Earn Rate % (Optional)
+                </label>
+                {livePreview.isEarnRateOverride && (
+                  <span className="inline-block px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-emerald-100 text-emerald-800 border border-emerald-200 whitespace-nowrap">
+                    ACTIVE RULE
+                  </span>
+                )}
+              </div>
               <input
                 id="program-earn-rate-percent"
                 type="number"
@@ -644,8 +717,24 @@ const LoyaltyProgramSetupDrawerContent: React.FC<DrawerContentProps> = ({
                 disabled={submitting}
                 placeholder="Leave blank to use Points per Currency"
                 data-testid="program-earn-rate-percent-input"
-                className="bg-[#fcfcfb] text-[#1d1c17] px-3 py-2 border border-[#d5cfc4] rounded-lg text-xs font-mono focus:border-[#ae001a] focus:outline-none w-full"
+                className={`bg-[#fcfcfb] text-[#1d1c17] px-3 py-2 border rounded-lg text-xs font-mono focus:border-[#ae001a] focus:outline-none w-full ${
+                  livePreview.isEarnRateOverride
+                    ? 'border-emerald-300'
+                    : 'border-[#d5cfc4]'
+                }`}
               />
+              {livePreview.isEarnRateOverride &&
+                livePreview.formattedEarnRate !== null && (
+                  <p
+                    role="status"
+                    data-testid="program-earn-rate-active-notice"
+                    className="text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md px-2.5 py-1.5 leading-snug tabular-nums"
+                  >
+                    Active rule: customers earn {livePreview.formattedEarnRate}%
+                    of spend as points (e.g. $100 →{' '}
+                    {formatPoints(livePreview.earnedForHundred)} pts).
+                  </p>
+                )}
               <p className="text-[11px] text-[#5f5e5e]">
                 When set greater than 0, Earn Rate % overrides Points per
                 Currency (calculated as order value × earn rate % / 100).

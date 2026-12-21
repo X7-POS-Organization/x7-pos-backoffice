@@ -189,10 +189,18 @@ const LoyaltyRewardSetupDrawerContent: React.FC<DrawerContentProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!isEdit && !loyaltyProgramId && loadedPrograms.length > 0) {
+    if (!isEdit && !loyaltyProgramId && loadedPrograms.length === 1) {
       setLoyaltyProgramId(String(loadedPrograms[0].id));
     }
   }, [isEdit, loyaltyProgramId, loadedPrograms]);
+
+  const selectedProgram = useMemo(
+    () =>
+      loadedPrograms.find(
+        (program) => String(program.id) === String(loyaltyProgramId),
+      ),
+    [loadedPrograms, loyaltyProgramId],
+  );
 
   const livePreviewSummary = useMemo(() => {
     const parsedPoints = Number(costPoints);
@@ -518,7 +526,7 @@ const LoyaltyRewardSetupDrawerContent: React.FC<DrawerContentProps> = ({
           {/* Program & Type Configuration */}
           <div className="bg-white p-4 rounded-xl border border-[#e8e2d8] shadow-xs space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="flex flex-col gap-1.5">
+              <div className="flex flex-col gap-1.5 sm:col-span-2">
                 <label
                   htmlFor="reward-program"
                   className="text-[11px] font-bold text-[#5f5e5e] uppercase tracking-wider"
@@ -531,6 +539,7 @@ const LoyaltyRewardSetupDrawerContent: React.FC<DrawerContentProps> = ({
                   value={loyaltyProgramId}
                   onChange={(e) => setLoyaltyProgramId(e.target.value)}
                   disabled={submitting || loadingOptions}
+                  title={selectedProgram?.name || undefined}
                   data-testid="reward-program-select"
                   className="bg-[#fcfcfb] text-[#1d1c17] px-3 py-2 border border-[#d5cfc4] rounded-lg text-xs font-semibold focus:border-[#ae001a] focus:outline-none w-full cursor-pointer"
                 >

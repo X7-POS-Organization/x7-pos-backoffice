@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   apiRequest,
   getWithFallback,
@@ -9,14 +9,116 @@ import { SideDrawer } from '@/shared/components/SideDrawer';
 import {
   LoyaltyPointsSource,
   type LoyaltyCustomer,
+  type LoyaltyPointTransactionOrderSummary,
+  type LoyaltyPointTransactionPaymentSummary,
   type ManualPointAdjustmentModalProps,
 } from './types';
 import {
+  formatJoinedDate,
   formatPoints,
   getLoyaltyCustomerCurrentPoints,
   getLoyaltyCustomerDisplayName,
 } from './loyalty-customers-helpers';
+import { formatCouponCurrency } from './loyalty-coupons-helpers';
 import { formatSignedPoints } from './loyalty-point-transactions-helpers';
+
+function resolvePosCustomerId(member: LoyaltyCustomer | null): string | null {
+  if (!member) return null;
+  const candidates = [
+    member.customerId,
+    member.customer_id,
+    member.customer?.id,
+  ];
+  for (const raw of candidates) {
+    if (raw === undefined || raw === null) continue;
+    const trimmed = String(raw).trim();
+    if (trimmed.length > 0) return trimmed;
+  }
+  return null;
+}
+
+function formatOptionalShortDate(
+  value: string | Date | null | undefined,
+): string | null {
+  const formatted = formatJoinedDate(value);
+  return formatted === '—' ? null : formatted;
+}
+
+function formatOptionalMoney(
+  value: number | string | null | undefined,
+): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string' && value.trim() === '') return null;
+  const num =
+    typeof value === 'number'
+      ? value
+      : Number(value.replace(/,/g, '').trim());
+  if (!Number.isFinite(num)) return null;
+  return formatCouponCurrency(num);
+}
+
+function formatOptionalLabelToken(
+  value: string | null | undefined,
+): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  return trimmed.replace(/_/g, ' ').toUpperCase();
+}
+
+function formatOrderOptionLabel(
+  order: LoyaltyPointTransactionOrderSummary,
+): string {
+  const parts: string[] = [`#${order.id}`];
+
+  const shortDate = formatOptionalShortDate(
+    order.createdAt ?? order.created_at,
+  );
+  if (shortDate) {
+    parts.push(shortDate);
+  }
+
+  const total = formatOptionalMoney(
+    order.total ?? order.totalAmount ?? order.total_amount,
+  );
+  if (total) {
+    parts.push(total);
+  }
+
+  const status = formatOptionalLabelToken(
+    order.businessStatus ?? order.business_status ?? order.status,
+  );
+  if (status) {
+    parts.push(status);
+  }
+
+  return parts.join(' — ');
+}
+
+function formatPaymentOptionLabel(
+  payment: LoyaltyPointTransactionPaymentSummary,
+): string {
+  const parts: string[] = [`#${payment.id}`];
+
+  const type = formatOptionalLabelToken(
+    payment.type ?? payment.paymentMethod ?? payment.payment_method,
+  );
+  if (type) {
+    parts.push(type);
+  }
+
+  const amount = formatOptionalMoney(payment.amount);
+  if (amount) {
+    parts.push(amount);
+  }
+
+  const status = formatOptionalLabelToken(payment.status);
+  if (status) {
+    parts.push(status);
+  }
+
+  return parts.join(' — ');
+}
 
 export const ManualPointAdjustmentModal: React.FC<
   ManualPointAdjustmentModalProps
@@ -27,11 +129,31 @@ export const ManualPointAdjustmentModal: React.FC<
   const [loyaltyCustomerId, setLoyaltyCustomerId] = useState('');
   const [pointsInput, setPointsInput] = useState('');
   const [description, setDescription] = useState('');
-  const [orderIdInput, setOrderIdInput] = useState('');
-  const [paymentIdInput, setPaymentIdInput] = useState('');
+
+  const [orders, setOrders] = useState<LoyaltyPointTransactionOrderSummary[]>(
+    [],
+  );
+  const [loadingOrders, setLoadingOrders] = useState(false);
+  const [selectedOrderId, setSelectedOrderId] = useState('');
+
+  const [payments, setPayments] = useState<
+    LoyaltyPointTransactionPaymentSummary[]
+  >([]);
+  const [loadingPayments, setLoadingPayments] = useState(false);
+  const [selectedPaymentId, setSelectedPaymentId] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const selectedCustomer = useMemo(
+    () => customers.find((c) => String(c.id) === loyaltyCustomerId) ?? null,
+    [customers, loyaltyCustomerId],
+  );
+
+  const posCustomerId = useMemo(
+    () => resolvePosCustomerId(selectedCustomer),
+    [selectedCustomer],
+  );
 
   useEffect(() => {
     if (!isOpen) return;
@@ -41,8 +163,12 @@ export const ManualPointAdjustmentModal: React.FC<
     setLoyaltyCustomerId('');
     setPointsInput('');
     setDescription('');
-    setOrderIdInput('');
-    setPaymentIdInput('');
+    setOrders([]);
+    setLoadingOrders(false);
+    setSelectedOrderId('');
+    setPayments([]);
+    setLoadingPayments(false);
+    setSelectedPaymentId('');
 
     const loadCustomers = async () => {
       setLoadingCustomers(true);
@@ -73,7 +199,117 @@ export const ManualPointAdjustmentModal: React.FC<
     };
   }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen || !loyaltyCustomerId || !posCustomerId) {
+      setOrders([]);
+      setLoadingOrders(false);
+      setSelectedOrderId('');
+      return;
+    }
+
+    let cancelled = false;
+    setSelectedOrderId('');
+    setSelectedPaymentId('');
+    setPayments([]);
+    setOrders([]);
+    setLoadingOrders(true);
+
+    const loadOrders = async () => {
+      try {
+        const response = await getWithFallback<
+          MaybeEnvelopedList<LoyaltyPointTransactionOrderSummary>
+        >(
+          [
+            `/orders?customerId=${encodeURIComponent(posCustomerId)}&limit=50&sortOrder=DESC`,
+          ],
+          'Failed to load orders for this customer.',
+        );
+        if (!cancelled) {
+          setOrders(unwrapList(response));
+        }
+      } catch {
+        if (!cancelled) {
+          setOrders([]);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingOrders(false);
+        }
+      }
+    };
+
+    void loadOrders();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, loyaltyCustomerId, posCustomerId]);
+
+  useEffect(() => {
+    if (!isOpen || !selectedOrderId) {
+      setPayments([]);
+      setLoadingPayments(false);
+      setSelectedPaymentId('');
+      return;
+    }
+
+    let cancelled = false;
+    setSelectedPaymentId('');
+    setPayments([]);
+    setLoadingPayments(true);
+
+    const loadPayments = async () => {
+      try {
+        const response = await getWithFallback<
+          MaybeEnvelopedList<LoyaltyPointTransactionPaymentSummary>
+        >(
+          [
+            `/cash-transactions?orderId=${encodeURIComponent(selectedOrderId)}&limit=50`,
+          ],
+          'Failed to load payments for this order.',
+        );
+        if (!cancelled) {
+          const list = unwrapList(response);
+          setPayments(list);
+          if (
+            list.length === 1 &&
+            list[0]?.id !== undefined &&
+            list[0]?.id !== null
+          ) {
+            setSelectedPaymentId(String(list[0].id));
+          }
+        }
+      } catch {
+        if (!cancelled) {
+          setPayments([]);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingPayments(false);
+        }
+      }
+    };
+
+    void loadPayments();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, selectedOrderId]);
+
   if (!isOpen) return null;
+
+  const handleCustomerChange = (nextCustomerId: string) => {
+    setLoyaltyCustomerId(nextCustomerId);
+    setSelectedOrderId('');
+    setSelectedPaymentId('');
+    setOrders([]);
+    setPayments([]);
+  };
+
+  const handleOrderChange = (nextOrderId: string) => {
+    setSelectedOrderId(nextOrderId);
+    setSelectedPaymentId('');
+    setPayments([]);
+  };
 
   const parsedPreviewPoints =
     pointsInput.trim() !== '' && /^-?\d+$/.test(pointsInput.trim())
@@ -111,22 +347,12 @@ export const ManualPointAdjustmentModal: React.FC<
       payload.description = description.trim();
     }
 
-    if (orderIdInput.trim().length > 0) {
-      const parsedOrderId = Number(orderIdInput.trim());
-      if (!Number.isInteger(parsedOrderId) || parsedOrderId <= 0) {
-        setError('Order ID must be a positive integer.');
-        return;
-      }
-      payload.order_id = parsedOrderId;
+    if (selectedOrderId) {
+      payload.order_id = Number(selectedOrderId);
     }
 
-    if (paymentIdInput.trim().length > 0) {
-      const parsedPaymentId = Number(paymentIdInput.trim());
-      if (!Number.isInteger(parsedPaymentId) || parsedPaymentId <= 0) {
-        setError('Payment ID must be a positive integer.');
-        return;
-      }
-      payload.payment_id = parsedPaymentId;
+    if (selectedOrderId && selectedPaymentId) {
+      payload.payment_id = Number(selectedPaymentId);
     }
 
     setSubmitting(true);
@@ -212,7 +438,7 @@ export const ManualPointAdjustmentModal: React.FC<
             <select
               id="manual-adjust-customer"
               value={loyaltyCustomerId}
-              onChange={(e) => setLoyaltyCustomerId(e.target.value)}
+              onChange={(e) => handleCustomerChange(e.target.value)}
               disabled={loadingCustomers || submitting}
               required
               data-testid="manual-adjust-customer-select"
@@ -297,48 +523,98 @@ export const ManualPointAdjustmentModal: React.FC<
           </div>
 
           {/* Optional References */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="flex flex-col gap-1.5">
-              <label
-                htmlFor="manual-adjust-order-id"
-                className="text-[11px] font-bold text-[#5f5e5e] uppercase tracking-wider"
-              >
-                Order ID (Optional)
-              </label>
-              <input
-                id="manual-adjust-order-id"
-                type="number"
-                min={1}
-                step={1}
-                value={orderIdInput}
-                onChange={(e) => setOrderIdInput(e.target.value)}
-                disabled={submitting}
-                placeholder="e.g., 1042"
-                data-testid="manual-adjust-order-id-input"
-                className="bg-[#fcfcfb] text-[#1d1c17] px-3 py-2 border border-[#d5cfc4] rounded-lg text-xs font-mono focus:border-[#ae001a] focus:outline-none w-full"
-              />
-            </div>
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor="manual-adjust-order"
+                  className="text-[11px] font-bold text-[#5f5e5e] uppercase tracking-wider"
+                >
+                  Order (Optional)
+                </label>
+                <select
+                  id="manual-adjust-order"
+                  value={selectedOrderId}
+                  onChange={(e) => handleOrderChange(e.target.value)}
+                  disabled={
+                    !loyaltyCustomerId ||
+                    !posCustomerId ||
+                    loadingOrders ||
+                    submitting
+                  }
+                  data-testid="manual-adjust-order-select"
+                  className="bg-[#fcfcfb] text-[#1d1c17] px-3 py-2 border border-[#d5cfc4] rounded-lg text-xs focus:border-[#ae001a] focus:outline-none w-full disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  {!loyaltyCustomerId ? (
+                    <option value="">Select a customer first</option>
+                  ) : !posCustomerId ? (
+                    <option value="">No linked customer record</option>
+                  ) : loadingOrders ? (
+                    <option value="">Loading orders...</option>
+                  ) : (
+                    <>
+                      <option value="">No order</option>
+                      {orders.map((order) => (
+                        <option key={order.id} value={String(order.id)}>
+                          {formatOrderOptionLabel(order)}
+                        </option>
+                      ))}
+                    </>
+                  )}
+                </select>
+                {loyaltyCustomerId &&
+                  posCustomerId &&
+                  !loadingOrders &&
+                  orders.length === 0 && (
+                    <p className="text-[11px] text-[#5f5e5e]">
+                      No orders for this customer
+                    </p>
+                  )}
+              </div>
 
-            <div className="flex flex-col gap-1.5">
-              <label
-                htmlFor="manual-adjust-payment-id"
-                className="text-[11px] font-bold text-[#5f5e5e] uppercase tracking-wider"
-              >
-                Payment ID (Optional)
-              </label>
-              <input
-                id="manual-adjust-payment-id"
-                type="number"
-                min={1}
-                step={1}
-                value={paymentIdInput}
-                onChange={(e) => setPaymentIdInput(e.target.value)}
-                disabled={submitting}
-                placeholder="e.g., 508"
-                data-testid="manual-adjust-payment-id-input"
-                className="bg-[#fcfcfb] text-[#1d1c17] px-3 py-2 border border-[#d5cfc4] rounded-lg text-xs font-mono focus:border-[#ae001a] focus:outline-none w-full"
-              />
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor="manual-adjust-payment"
+                  className="text-[11px] font-bold text-[#5f5e5e] uppercase tracking-wider"
+                >
+                  Payment (Optional)
+                </label>
+                <select
+                  id="manual-adjust-payment"
+                  value={selectedPaymentId}
+                  onChange={(e) => setSelectedPaymentId(e.target.value)}
+                  disabled={!selectedOrderId || loadingPayments || submitting}
+                  data-testid="manual-adjust-payment-select"
+                  className="bg-[#fcfcfb] text-[#1d1c17] px-3 py-2 border border-[#d5cfc4] rounded-lg text-xs focus:border-[#ae001a] focus:outline-none w-full disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  {!selectedOrderId ? (
+                    <option value="">Select an order first</option>
+                  ) : loadingPayments ? (
+                    <option value="">Loading payments...</option>
+                  ) : (
+                    <>
+                      <option value="">No payment</option>
+                      {payments.map((payment) => (
+                        <option key={payment.id} value={String(payment.id)}>
+                          {formatPaymentOptionLabel(payment)}
+                        </option>
+                      ))}
+                    </>
+                  )}
+                </select>
+                {selectedOrderId &&
+                  !loadingPayments &&
+                  payments.length === 0 && (
+                    <p className="text-[11px] text-[#5f5e5e]">
+                      No payments for this order
+                    </p>
+                  )}
+              </div>
             </div>
+            <p className="text-[11px] text-[#5f5e5e]">
+              Optional audit references. Only orders and payments that belong to
+              the selected customer are listed.
+            </p>
           </div>
         </div>
 

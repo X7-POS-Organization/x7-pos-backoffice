@@ -34,7 +34,19 @@ export function getProgramDescription(program: LoyaltyProgram): string {
   return raw && raw.length > 0 ? raw : '—';
 }
 
-export function getProgramPointsPerCurrency(program: LoyaltyProgram): number {
+export type LoyaltyProgramActiveEarnRuleMode =
+  | 'EARN_RATE_PERCENT'
+  | 'POINTS_PER_CURRENCY';
+
+export interface LoyaltyProgramActiveEarnRule {
+  mode: LoyaltyProgramActiveEarnRuleMode;
+  effectivePointsPerDollar: number;
+  label: string;
+}
+
+export function getProgramPointsPerCurrency(
+  program: Pick<LoyaltyProgram, 'points_per_currency' | 'pointsPerCurrency'>,
+): number {
   return parseNumericValue(
     program.points_per_currency ?? program.pointsPerCurrency,
   );
@@ -60,7 +72,7 @@ export function getProgramMinPointsToRedeem(program: LoyaltyProgram): number {
 }
 
 export function getProgramEarnRatePercent(
-  program: LoyaltyProgram,
+  program: Pick<LoyaltyProgram, 'earn_rate_percent' | 'earnRatePercent'>,
 ): number | null {
   const raw = program.earn_rate_percent ?? program.earnRatePercent;
   if (raw === null || raw === undefined || String(raw).trim() === '') {
@@ -68,6 +80,37 @@ export function getProgramEarnRatePercent(
   }
   const parsed = Number(String(raw).replace(/,/g, '').trim());
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * Resolves which earn rule is currently active for a loyalty program.
+ * Mirrors backend computeEarnedLoyaltyPoints: when earn_rate_percent > 0,
+ * it overrides points_per_currency with effectivePointsPerDollar = earn_rate_percent / 100.
+ */
+export function getProgramActiveEarnRule(
+  program: Pick<
+    LoyaltyProgram,
+    | 'earn_rate_percent'
+    | 'earnRatePercent'
+    | 'points_per_currency'
+    | 'pointsPerCurrency'
+  >,
+): LoyaltyProgramActiveEarnRule {
+  const earnRatePercent = getProgramEarnRatePercent(program);
+  if (earnRatePercent !== null && earnRatePercent > 0) {
+    return {
+      mode: 'EARN_RATE_PERCENT',
+      effectivePointsPerDollar: earnRatePercent / 100,
+      label: `${formatRateNumber(earnRatePercent)}% of spend`,
+    };
+  }
+
+  const pointsPerCurrency = getProgramPointsPerCurrency(program);
+  return {
+    mode: 'POINTS_PER_CURRENCY',
+    effectivePointsPerDollar: pointsPerCurrency,
+    label: `${formatRateNumber(pointsPerCurrency)} pts / $1`,
+  };
 }
 
 export function getProgramRoundingMode(
@@ -249,12 +292,8 @@ export function computeEffectiveReturnPercent(
 ): number | null {
   const redeemRatio = getProgramRedeemPointsPerCurrency(program);
   if (redeemRatio <= 0) return null;
-  const earnRate = getProgramEarnRatePercent(program);
-  const effectivePointsPerCurrency =
-    earnRate !== null && earnRate > 0
-      ? earnRate / 100
-      : getProgramPointsPerCurrency(program);
-  return (effectivePointsPerCurrency / redeemRatio) * 100;
+  const { effectivePointsPerDollar } = getProgramActiveEarnRule(program);
+  return (effectivePointsPerDollar / redeemRatio) * 100;
 }
 
 /**

@@ -4,6 +4,7 @@ import type { LoyaltyProgramDetailsModalProps } from './types';
 import {
   formatProgramDate,
   formatRateNumber,
+  getProgramActiveEarnRule,
   getProgramCreatedAt,
   getProgramEarnRatePercent,
   getProgramMinPointsToRedeem,
@@ -28,6 +29,8 @@ export const LoyaltyProgramDetailsModal: React.FC<
   const redeemPointsRatio = getProgramRedeemPointsPerCurrency(program);
   const minPoints = getProgramMinPointsToRedeem(program);
   const earnRatePercent = getProgramEarnRatePercent(program);
+  const activeEarnRule = getProgramActiveEarnRule(program);
+  const isEarnRateOverride = activeEarnRule.mode === 'EARN_RATE_PERCENT';
   const roundingMode = getProgramRoundingMode(program);
   const createdAt = getProgramCreatedAt(program);
   const updatedAt = getProgramUpdatedAt(program);
@@ -110,13 +113,49 @@ export const LoyaltyProgramDetailsModal: React.FC<
 
         {/* Key Conversion Rules */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="bg-white border border-[#e8e2d8] rounded-lg p-3.5 flex flex-col gap-1">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-[#5f5e5e]">
-              Points per Currency
-            </span>
-            <span className="text-sm font-mono font-bold tabular-nums text-[#1d1c17]">
+          <div
+            data-testid="program-details-points-per-currency-card"
+            className="bg-white border border-[#e8e2d8] rounded-lg p-3.5 flex flex-col gap-1"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#5f5e5e]">
+                Points per Currency
+              </span>
+              {isEarnRateOverride ? (
+                <span
+                  data-testid="program-details-points-overridden-badge"
+                  title="Ignored: Earn Rate % is set and takes precedence"
+                  className="inline-block px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-amber-100 text-amber-800 border border-amber-200 whitespace-nowrap"
+                >
+                  OVERRIDDEN
+                </span>
+              ) : (
+                <span
+                  data-testid="program-details-points-active-badge"
+                  className="inline-block px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-emerald-100 text-emerald-800 border border-emerald-200 whitespace-nowrap"
+                >
+                  ACTIVE RULE
+                </span>
+              )}
+            </div>
+            <span
+              title={
+                isEarnRateOverride
+                  ? 'Ignored: Earn Rate % is set and takes precedence'
+                  : undefined
+              }
+              className={`text-sm font-mono tabular-nums ${
+                isEarnRateOverride
+                  ? 'font-semibold text-[#8a8880] line-through'
+                  : 'font-bold text-[#1d1c17]'
+              }`}
+            >
               {formatRateNumber(pointsPerCurrency)}{' '}
-              <span className="text-[11px] font-sans font-semibold text-[#5f5e5e]">
+              <span
+                className={`text-[11px] font-sans font-semibold ${
+                  isEarnRateOverride ? 'text-[#8a8880]' : 'text-[#5f5e5e]'
+                }`}
+              >
                 pts / $1
               </span>
             </span>
@@ -146,12 +185,25 @@ export const LoyaltyProgramDetailsModal: React.FC<
             </span>
           </div>
 
-          <div className="bg-white border border-[#e8e2d8] rounded-lg p-3.5 flex flex-col gap-1">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-[#5f5e5e]">
-              Earn Rate %
-            </span>
+          <div
+            data-testid="program-details-earn-rate-card"
+            className="bg-white border border-[#e8e2d8] rounded-lg p-3.5 flex flex-col gap-1"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#5f5e5e]">
+                Earn Rate %
+              </span>
+              {isEarnRateOverride && (
+                <span
+                  data-testid="program-details-earn-rate-active-badge"
+                  className="inline-block px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded bg-emerald-100 text-emerald-800 border border-emerald-200 whitespace-nowrap"
+                >
+                  ACTIVE RULE
+                </span>
+              )}
+            </div>
             <span className="text-sm font-mono font-bold tabular-nums text-[#1d1c17]">
-              {earnRatePercent !== null && earnRatePercent > 0 ? (
+              {isEarnRateOverride && earnRatePercent !== null ? (
                 `${formatRateNumber(earnRatePercent)}%`
               ) : (
                 <span className="text-[#8a8880]">—</span>

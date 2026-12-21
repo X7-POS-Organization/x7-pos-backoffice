@@ -27,6 +27,7 @@ import {
   downloadLoyaltyProgramsCsv,
   filterLoyaltyPrograms,
   formatRateNumber,
+  getProgramActiveEarnRule,
   getProgramEarnRatePercent,
   getProgramMinPointsToRedeem,
   getProgramPointsPerCurrency,
@@ -347,18 +348,18 @@ export const LoyaltyProgramsGrid: React.FC<LoyaltyProgramsGridProps> = ({
         <table className="w-full table-fixed border-collapse text-left">
           <colgroup>
             {onSelectionChange && <col className="w-10" />}
-            {visibleColumns.name !== false && <col className="w-[22%]" />}
+            {visibleColumns.name !== false && <col className="w-[20%]" />}
             {visibleColumns.pointsPerCurrency !== false && (
-              <col className="w-[13%]" />
+              <col className="w-[14%]" />
             )}
             {visibleColumns.redeemPointsRatio !== false && (
-              <col className="w-[13%]" />
+              <col className="w-[12%]" />
             )}
             {visibleColumns.minPointsToRedeem !== false && (
-              <col className="w-[10%]" />
+              <col className="w-[9%]" />
             )}
             {visibleColumns.earnRatePercent !== false && (
-              <col className="w-[9%]" />
+              <col className="w-[12%]" />
             )}
             {visibleColumns.roundingMode !== false && (
               <col className="w-[11%]" />
@@ -454,6 +455,9 @@ export const LoyaltyProgramsGrid: React.FC<LoyaltyProgramsGridProps> = ({
                   getProgramRedeemPointsPerCurrency(program);
                 const minPoints = getProgramMinPointsToRedeem(program);
                 const earnRatePercent = getProgramEarnRatePercent(program);
+                const activeEarnRule = getProgramActiveEarnRule(program);
+                const isEarnRateOverride =
+                  activeEarnRule.mode === 'EARN_RATE_PERCENT';
                 const roundingMode = getProgramRoundingMode(program);
 
                 return (
@@ -506,12 +510,49 @@ export const LoyaltyProgramsGrid: React.FC<LoyaltyProgramsGridProps> = ({
                     {visibleColumns.pointsPerCurrency !== false && (
                       <td
                         data-testid={`program-points-per-currency-${program.id}`}
-                        className={`${cellPadding} align-top break-words text-right font-mono font-bold tabular-nums text-[#1d1c17]`}
+                        className={`${cellPadding} align-top break-words text-right`}
                       >
-                        {formatRateNumber(pointsPerCurrency)}{' '}
-                        <span className="text-[10px] font-sans font-semibold text-[#5f5e5e]">
-                          pts / $1
-                        </span>
+                        <div className="flex flex-col items-end gap-1">
+                          <span
+                            title={
+                              isEarnRateOverride
+                                ? 'Ignored: Earn Rate % is set and takes precedence'
+                                : undefined
+                            }
+                            className={`font-mono tabular-nums ${
+                              isEarnRateOverride
+                                ? 'font-semibold text-[#8a8880] line-through'
+                                : 'font-bold text-[#1d1c17]'
+                            }`}
+                          >
+                            {formatRateNumber(pointsPerCurrency)}{' '}
+                            <span
+                              className={`text-[10px] font-sans font-semibold ${
+                                isEarnRateOverride
+                                  ? 'text-[#8a8880]'
+                                  : 'text-[#5f5e5e]'
+                              }`}
+                            >
+                              pts / $1
+                            </span>
+                          </span>
+                          {isEarnRateOverride ? (
+                            <span
+                              data-testid={`program-points-overridden-badge-${program.id}`}
+                              title="Ignored: Earn Rate % is set and takes precedence"
+                              className="inline-block px-1.5 py-0.5 text-[9px] font-sans font-bold uppercase tracking-wider rounded bg-amber-100 text-amber-800 border border-amber-200 whitespace-nowrap"
+                            >
+                              OVERRIDDEN
+                            </span>
+                          ) : (
+                            <span
+                              data-testid={`program-points-active-badge-${program.id}`}
+                              className="inline-block px-1.5 py-0.5 text-[9px] font-sans font-bold uppercase tracking-wider rounded bg-emerald-100 text-emerald-800 border border-emerald-200 whitespace-nowrap"
+                            >
+                              ACTIVE RULE
+                            </span>
+                          )}
+                        </div>
                       </td>
                     )}
 
@@ -542,14 +583,24 @@ export const LoyaltyProgramsGrid: React.FC<LoyaltyProgramsGridProps> = ({
                     {visibleColumns.earnRatePercent !== false && (
                       <td
                         data-testid={`program-earn-rate-${program.id}`}
-                        className={`${cellPadding} align-top break-words text-right font-mono tabular-nums`}
+                        className={`${cellPadding} align-top break-words text-right`}
                       >
-                        {earnRatePercent !== null && earnRatePercent > 0 ? (
-                          <span className="font-bold text-[#1d1c17]">
-                            {formatRateNumber(earnRatePercent)}%
-                          </span>
+                        {isEarnRateOverride && earnRatePercent !== null ? (
+                          <div className="flex flex-col items-end gap-1">
+                            <span className="font-mono font-bold tabular-nums text-[#1d1c17]">
+                              {formatRateNumber(earnRatePercent)}%
+                            </span>
+                            <span
+                              data-testid={`program-earn-rate-active-badge-${program.id}`}
+                              className="inline-block px-1.5 py-0.5 text-[9px] font-sans font-bold uppercase tracking-wider rounded bg-emerald-100 text-emerald-800 border border-emerald-200 whitespace-nowrap"
+                            >
+                              ACTIVE RULE
+                            </span>
+                          </div>
                         ) : (
-                          <span className="text-[#8a8880]">—</span>
+                          <span className="font-mono tabular-nums text-[#8a8880]">
+                            —
+                          </span>
                         )}
                       </td>
                     )}

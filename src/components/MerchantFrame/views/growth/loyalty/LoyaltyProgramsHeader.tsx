@@ -7,6 +7,7 @@ import {
   calculateLoyaltyProgramMetrics,
   filterLoyaltyPrograms,
   formatRateNumber,
+  getProgramActiveEarnRule,
   getRoundingModeBadgeClasses,
   getRoundingModeLabel,
   isLoyaltyProgramActive,
@@ -115,6 +116,12 @@ export const LoyaltyProgramsHeader: React.FC<LoyaltyProgramsHeaderProps> = ({
     const targetSet = scopeMetricsToSearch ? filteredPrograms : activePrograms;
     const calculated = calculateLoyaltyProgramMetrics(targetSet);
 
+    const activeOverrideCount = targetSet.filter(
+      (program) =>
+        isLoyaltyProgramActive(program) &&
+        getProgramActiveEarnRule(program).mode === 'EARN_RATE_PERCENT',
+    ).length;
+
     return {
       activePrograms:
         manualMetrics?.activePrograms ?? calculated.activePrograms,
@@ -127,6 +134,7 @@ export const LoyaltyProgramsHeader: React.FC<LoyaltyProgramsHeaderProps> = ({
         manualMetrics?.averageRedemptionRate ??
         calculated.averageRedemptionRate,
       totalPrograms: manualMetrics?.totalPrograms ?? calculated.totalPrograms,
+      activeOverrideCount,
     };
   }, [
     activePrograms,
@@ -220,6 +228,16 @@ export const LoyaltyProgramsHeader: React.FC<LoyaltyProgramsHeaderProps> = ({
                   </>
                 )}
               </div>
+              {!isLoading && computedMetrics.activeOverrideCount > 0 && (
+                <div
+                  data-testid="kpi-base-earn-rate-override-subtitle"
+                  className="text-[10px] font-semibold text-amber-800 mt-0.5 leading-tight"
+                >
+                  {computedMetrics.activeOverrideCount === 1
+                    ? '1 program uses Earn Rate % override'
+                    : `${computedMetrics.activeOverrideCount} programs use Earn Rate % override`}
+                </div>
+              )}
             </div>
           </div>
           <span className="px-2 py-0.5 rounded text-[9px] sm:text-[10px] font-bold uppercase bg-blue-100 text-blue-800 border border-blue-200 shrink-0">
