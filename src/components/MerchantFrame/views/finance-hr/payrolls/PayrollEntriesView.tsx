@@ -1,12 +1,14 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import type { PayrollEntry } from './types';
+import React, { useState, useEffect, useCallback, useId } from 'react';
+import type { PayrollEntry, PayrollRun } from './types';
 import { PayrollEntriesHeader } from './PayrollEntriesHeader';
 import { PayrollEntriesGrid } from './PayrollEntriesGrid';
 import { PayrollEntriesQuickLaunch } from './PayrollEntriesQuickLaunch';
 import { PayrollNavHub } from './PayrollNavHub';
 import { ManualPayrollEntryModal } from './ManualPayrollEntryModal';
 import {
+  formatPayrollDate,
   isPayrollEntrySoftDeleted,
+  normalizePayrollRunRecord,
   persistPayrollEntryUpdate,
 } from './payroll-entries-helpers';
 import { apiRequest } from '@/shared/api/http';
@@ -18,8 +20,11 @@ export interface PayrollEntriesViewProps {
 
 export const PayrollEntriesView: React.FC<PayrollEntriesViewProps> = ({
   onNavigate,
-  payrollRunId = 1,
+  payrollRunId,
 }) => {
+  const runSelectorId = useId();
+  const [availableRuns, setAvailableRuns] = useState<PayrollRun[]>([]);
+  const [activeRunId, setActiveRunId] = useState<string | number>(payrollRunId ?? 1);
   const [entries, setEntries] = useState<PayrollEntry[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedRowIds, setSelectedRowIds] = useState<(string | number)[]>([]);
@@ -28,57 +33,174 @@ export const PayrollEntriesView: React.FC<PayrollEntriesViewProps> = ({
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
 
-  // Hydrate entries from backend API
-  const hydrateEntries = useCallback(async () => {
-    setIsLoading(true);
-    try {
+  const fetchEntriesForRun = useCallback(
+    async (targetRunId: string | number, collabMap?: Map<string | number, string>) => {
       const [entriesRes, collabsRes] = await Promise.allSettled([
         apiRequest<{ data?: PayrollEntry[] } | PayrollEntry[]>(
-          `/payroll-entries?payroll_run_id=${encodeURIComponent(payrollRunId)}&limit=100`,
+          `/payroll-entries?payroll_run_id=${encodeURIComponent(targetRunId)}&limit=100`,
           { method: 'GET' },
           'Failed to fetch payroll entries',
         ),
-        apiRequest<{ data?: Array<{ id: number; first_name?: string; last_name?: string }> }>(
-          '/collaborators?limit=100',
-          { method: 'GET' },
-          'Failed to fetch collaborators',
-        ),
+        collabMap
+          ? Promise.resolve(null)
+          : apiRequest<{ data?: Array<{ id: number; name?: string; first_name?: string; last_name?: string }> }>(
+              '/collaborators?limit=100',
+              { method: 'GET' },
+              'Failed to fetch collaborators',
+            ),
       ]);
 
-      const collabs =
-        collabsRes.status === 'fulfilled'
-          ? (Array.isArray(collabsRes.value) ? collabsRes.value : collabsRes.value?.data ?? [])
-          : [];
-      const collabMap = new Map<string | number, string>();
-      collabs.forEach((c: { id: number; name?: string; first_name?: string; last_name?: string }) => {
-        const fullName = c.name || `${c.first_name ?? ''} ${c.last_name ?? ''}`.trim();
-        collabMap.set(c.id, fullName || `Collaborator #${c.id}`);
-      });
+      const resolvedCollabMap = collabMap ?? new Map<string | number, string>();
+      if (!collabMap && collabsRes.status === 'fulfilled' && collabsRes.value) {
+        const collabs = Array.isArray(collabsRes.value)
+          ? collabsRes.value
+          : collabsRes.value?.data ?? [];
+        collabs.forEach(
+          (c: { id: number; name?: string; first_name?: string; last_name?: string }) => {
+            const fullName = c.name || `${c.first_name ?? ''} ${c.last_name ?? ''}`.trim();
+            resolvedCollabMap.set(c.id, fullName || `Collaborator #${c.id}`);
+          },
+        );
+      }
 
       if (entriesRes.status === 'fulfilled') {
-        const rawList = Array.isArray(entriesRes.value) ? entriesRes.value : entriesRes.value?.data;
+        const rawList = Array.isArray(entriesRes.value)
+          ? entriesRes.value
+          : entriesRes.value?.data;
         if (Array.isArray(rawList)) {
           const enriched = rawList.map((entry) => ({
             ...entry,
             collaborator_name:
               entry.collaborator_name ||
-              (entry.collaborator_id ? collabMap.get(entry.collaborator_id) : undefined) ||
-              (entry.collaborator?.name) ||
+              (entry.collaborator_id ? resolvedCollabMap.get(entry.collaborator_id) : undefined) ||
+              entry.collaborator?.name ||
               `Collaborator #${entry.collaborator_id ?? entry.id}`,
           }));
           setEntries(enriched);
         }
       }
-    } catch {
-      // Backend error or route not reachable
-    } finally {
-      setIsLoading(false);
-    }
-  }, [payrollRunId]);
+
+      return resolvedCollabMap;
+    },
+    [],
+  );
+
+  // Hydrate entries from backend API and load available Payroll Runs for cycle selection
+  const hydrateEntries = useCallback(
+    async (requestedRunId?: string | number) => {
+      setIsLoading(true);
+      try {
+        const initialTargetRunId = requestedRunId ?? payrollRunId ?? activeRunId;
+
+        const [entriesRes, collabsRes, runsRes] = await Promise.allSettled([
+          apiRequest<{ data?: PayrollEntry[] } | PayrollEntry[]>(
+            `/payroll-entries?payroll_run_id=${encodeURIComponent(initialTargetRunId)}&limit=100`,
+            { method: 'GET' },
+            'Failed to fetch payroll entries',
+          ),
+          apiRequest<{ data?: Array<{ id: number; name?: string; first_name?: string; last_name?: string }> }>(
+            '/collaborators?limit=100',
+            { method: 'GET' },
+            'Failed to fetch collaborators',
+          ),
+          apiRequest<{ data?: PayrollRun[] } | PayrollRun[]>(
+            '/payroll-runs?limit=100',
+            { method: 'GET' },
+            'Failed to fetch payroll runs',
+          ),
+        ]);
+
+        const collabs =
+          collabsRes.status === 'fulfilled'
+            ? Array.isArray(collabsRes.value)
+              ? collabsRes.value
+              : collabsRes.value?.data ?? []
+            : [];
+        const collabMap = new Map<string | number, string>();
+        collabs.forEach(
+          (c: { id: number; name?: string; first_name?: string; last_name?: string }) => {
+            const fullName = c.name || `${c.first_name ?? ''} ${c.last_name ?? ''}`.trim();
+            collabMap.set(c.id, fullName || `Collaborator #${c.id}`);
+          },
+        );
+
+        let resolvedRunId: string | number = initialTargetRunId;
+        if (runsRes.status === 'fulfilled' && runsRes.value) {
+          const rawRuns = Array.isArray(runsRes.value) ? runsRes.value : runsRes.value?.data ?? [];
+          const normalizedRuns = rawRuns
+            .filter(
+              (r): r is PayrollRun =>
+                Boolean(r) && typeof r === 'object' && ('period_start' in r || 'status' in r),
+            )
+            .map(normalizePayrollRunRecord);
+
+          if (normalizedRuns.length > 0) {
+            setAvailableRuns(normalizedRuns);
+
+            const explicitId = requestedRunId ?? payrollRunId;
+            const matchedExplicit =
+              explicitId !== undefined
+                ? normalizedRuns.find((r) => String(r.id) === String(explicitId))
+                : undefined;
+            const preferredRun =
+              matchedExplicit ??
+              normalizedRuns.find((r) => String(r.status ?? '').toUpperCase() === 'DRAFT') ??
+              normalizedRuns.find((r) => String(r.status ?? '').toUpperCase() === 'CALCULATED') ??
+              normalizedRuns.find((r) => String(r.status ?? '').toUpperCase() === 'APPROVED') ??
+              normalizedRuns[0];
+
+            if (preferredRun?.id !== undefined) {
+              resolvedRunId = preferredRun.id;
+              setActiveRunId(preferredRun.id);
+            }
+          }
+        }
+
+        // If the resolved run differs from the initial query, fetch entries for the resolved run
+        if (String(resolvedRunId) !== String(initialTargetRunId)) {
+          await fetchEntriesForRun(resolvedRunId, collabMap);
+        } else if (entriesRes.status === 'fulfilled') {
+          const rawList = Array.isArray(entriesRes.value)
+            ? entriesRes.value
+            : entriesRes.value?.data;
+          if (Array.isArray(rawList)) {
+            const enriched = rawList.map((entry) => ({
+              ...entry,
+              collaborator_name:
+                entry.collaborator_name ||
+                (entry.collaborator_id ? collabMap.get(entry.collaborator_id) : undefined) ||
+                entry.collaborator?.name ||
+                `Collaborator #${entry.collaborator_id ?? entry.id}`,
+            }));
+            setEntries(enriched);
+          }
+        }
+      } catch {
+        // Backend error or route not reachable
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [payrollRunId, activeRunId, fetchEntriesForRun],
+  );
 
   useEffect(() => {
     void hydrateEntries();
-  }, [hydrateEntries]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [payrollRunId]);
+
+  const handleRunSelectionChange = async (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const nextRunId = e.target.value;
+    if (!nextRunId) return;
+    setActiveRunId(nextRunId);
+    setSelectedRowIds([]);
+    setIsLoading(true);
+    try {
+      await fetchEntriesForRun(nextRunId);
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   const handleManualEntryClick = () => {
     setIsManualModalOpen(true);
@@ -104,7 +226,7 @@ export const PayrollEntriesView: React.FC<PayrollEntriesViewProps> = ({
 
     try {
       const persisted = await Promise.all(
-        targetEntries.map((entry) => persistPayrollEntryUpdate(entry, payrollRunId)),
+        targetEntries.map((entry) => persistPayrollEntryUpdate(entry, activeRunId)),
       );
       const persistedMap = new Map(persisted.map((item) => [String(item.id), item]));
       setEntries(recalculated.map((item) => persistedMap.get(String(item.id)) ?? item));
@@ -187,11 +309,53 @@ export const PayrollEntriesView: React.FC<PayrollEntriesViewProps> = ({
         onManualEntryClick={handleManualEntryClick}
         onNavigate={onNavigate}
         isLoading={isLoading}
-      />
+      >
+        {availableRuns.length > 0 && (
+          <div className="bg-white border border-[#e8e2d8] rounded-xl px-4 py-3 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[#5f5e5e]">
+              <span
+                className="material-symbols-outlined text-base text-[#ae001a]"
+                aria-hidden="true"
+              >
+                calendar_month
+              </span>
+              <label
+                htmlFor={runSelectorId}
+                className="font-bold uppercase tracking-wider text-[11px]"
+              >
+                Payroll Run Cycle:
+              </label>
+              <select
+                id={runSelectorId}
+                data-testid="entries-payroll-run-selector"
+                value={String(activeRunId)}
+                onChange={(e) => void handleRunSelectionChange(e)}
+                disabled={isLoading}
+                className="bg-[#fcfaf7] border border-[#e8e2d8] rounded-lg px-3 py-1.5 text-xs font-bold text-[#1d1c17] focus:outline-none focus:border-[#ae001a] cursor-pointer"
+              >
+                {availableRuns.map((run) => {
+                  const periodText =
+                    run.period_start && run.period_end
+                      ? `${formatPayrollDate(run.period_start)} – ${formatPayrollDate(run.period_end)}`
+                      : `Cycle #${run.id}`;
+                  return (
+                    <option key={String(run.id)} value={String(run.id)}>
+                      Run #{run.id} • {periodText} ({String(run.status).toUpperCase()})
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+            <span className="text-[11px] text-[#8a8880] font-medium">
+              Manual entries &amp; recalculations apply to Run #{activeRunId}
+            </span>
+          </div>
+        )}
+      </PayrollEntriesHeader>
 
       {/* ── Structured Data Grid ────────────────────────────────────────── */}
       <PayrollEntriesGrid
-        payrollRunId={payrollRunId}
+        payrollRunId={activeRunId}
         entries={entries}
         searchQuery={searchQuery}
         selectedRowIds={selectedRowIds}
@@ -202,7 +366,7 @@ export const PayrollEntriesView: React.FC<PayrollEntriesViewProps> = ({
           );
         }}
         isLoading={isLoading}
-        onRefresh={hydrateEntries}
+        onRefresh={() => void hydrateEntries(activeRunId)}
       />
 
       {/* ── Bottom-Anchored Quick Launch Toolbar ────────────────────────── */}
@@ -228,7 +392,7 @@ export const PayrollEntriesView: React.FC<PayrollEntriesViewProps> = ({
         isOpen={isManualModalOpen}
         onClose={() => setIsManualModalOpen(false)}
         onSave={handleSaveEntry}
-        payrollRunId={payrollRunId}
+        payrollRunId={activeRunId}
       />
     </div>
   );

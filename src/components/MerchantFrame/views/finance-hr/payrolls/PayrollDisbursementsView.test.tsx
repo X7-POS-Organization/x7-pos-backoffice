@@ -328,4 +328,81 @@ describe('PayrollDisbursementsView', () => {
 
     fetchSpy.mockRestore();
   });
+
+  it('prioritizes APPROVED runs over PAID runs on load and disables ACH actions for PAID runs', async () => {
+    const user = userEvent.setup();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    vi.mocked(httpModule.apiRequest).mockImplementation(async (path) => {
+      const p = String(path);
+      if (p.startsWith('/payroll-runs')) {
+        return {
+          data: [
+            {
+              id: 5,
+              company_id: 1,
+              merchant_id: 10,
+              period_start: '2026-12-01',
+              period_end: '2026-12-15',
+              status: 'paid',
+            },
+            {
+              id: 6,
+              company_id: 1,
+              merchant_id: 10,
+              period_start: '2026-12-16',
+              period_end: '2026-12-31',
+              status: 'approved',
+            },
+          ],
+        };
+      }
+      if (p.startsWith('/payroll-entries')) {
+        return {
+          data: [
+            {
+              id: 601,
+              payroll_run_id: p.includes('payroll_run_id=5') ? 5 : 6,
+              collaborator_id: 10,
+              base_pay: 2000,
+              overtime_pay: 0,
+              gross_total: 2000,
+              tax_total: 300,
+              net_total: 1700,
+            },
+          ],
+        };
+      }
+      if (p.startsWith('/collaborators')) {
+        return { data: [{ id: 10, name: 'Camila Soto', role: 'cook' }] };
+      }
+      return { data: [] };
+    });
+
+    render(<PayrollDisbursementsView />);
+
+    // Auto-selects APPROVED Run #6 even though PAID Run #5 came first
+    await waitFor(() => {
+      expect(screen.getByTestId('disbursements-payroll-run-selector')).toHaveValue('6');
+    });
+    expect(screen.getByTestId('generate-ach-batch-btn')).not.toBeDisabled();
+    expect(screen.getByTestId('quick-action-transmit-ach-batch')).not.toBeDisabled();
+
+    // Switching to PAID Run #5 disables ACH generation & transmission and displays notice
+    await user.selectOptions(screen.getByTestId('disbursements-payroll-run-selector'), '5');
+
+    await waitFor(() => {
+      expect(screen.getByTestId('header-payroll-run-status-badge')).toHaveTextContent(
+        /Run #5 • PAID/i,
+      );
+    });
+    expect(screen.getByTestId('generate-ach-batch-btn')).toBeDisabled();
+    expect(screen.getByTestId('quick-action-transmit-ach-batch')).toBeDisabled();
+    expect(screen.getByTestId('ach-run-ineligible-banner')).toHaveTextContent(
+      /Payroll Run #5 is already PAID/i,
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    fetchSpy.mockRestore();
+  });
 });

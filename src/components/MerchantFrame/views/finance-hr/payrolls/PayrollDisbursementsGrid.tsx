@@ -146,10 +146,8 @@ export const PayrollDisbursementsGrid: React.FC<PayrollDisbursementsGridProps> =
                 : undefined;
             resolvedRun =
               matched ??
-              runs.find((r) => {
-                const st = String(r.status ?? '').toUpperCase();
-                return st === 'APPROVED' || st === 'PAID';
-              }) ??
+              runs.find((r) => String(r.status ?? '').toUpperCase() === 'APPROVED') ??
+              runs.find((r) => String(r.status ?? '').toUpperCase() === 'PAID') ??
               runs[0];
             setInternalPayrollRun(resolvedRun);
           }

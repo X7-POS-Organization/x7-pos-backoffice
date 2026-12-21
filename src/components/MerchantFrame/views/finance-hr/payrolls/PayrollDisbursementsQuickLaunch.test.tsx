@@ -299,11 +299,20 @@ describe('PayrollDisbursementsQuickLaunch Component', () => {
 
       await waitFor(() => {
         expect(screen.getByTestId('disbursements-quick-launch-feedback')).toHaveTextContent(
-          /Failed to transmit ACH batch file/i,
+          /Failed to transmit ACH batch file: ACH gateway unavailable/i,
         );
       });
 
       consoleErrorSpy.mockRestore();
+
+      rerender(
+        <PayrollDisbursementsQuickLaunch
+          disbursements={SAMPLE_DISBURSEMENTS}
+          payrollRunStatus="PAID"
+        />,
+      );
+      expect(screen.getByTestId('quick-action-transmit-ach-batch')).toBeDisabled();
+      expect(screen.getByTestId('quick-action-export-bank-report')).not.toBeDisabled();
 
       rerender(<PayrollDisbursementsQuickLaunch disbursements={[]} isLoading={false} />);
       expect(screen.getByTestId('quick-action-transmit-ach-batch')).toBeDisabled();

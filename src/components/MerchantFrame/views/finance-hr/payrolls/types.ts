@@ -1265,6 +1265,8 @@ export interface PayrollDisbursementsHeaderProps {
   metrics?: Partial<PayrollDisbursementMetrics>;
   /** Optional active payroll run ID */
   payrollRunId?: string | number;
+  /** Optional active payroll run status (e.g. DRAFT, CALCULATED, APPROVED, PAID) */
+  payrollRunStatus?: PayrollRunStatus | string;
   /** Optional active payroll cycle display label */
   payrollCycleLabel?: string;
   /** Optional period start date for display */
@@ -1447,6 +1449,8 @@ export interface PayrollDisbursementsQuickLaunchProps {
   entries?: PayrollEntry[];
   /** Optional active payroll run ID */
   payrollRunId?: string | number;
+  /** Optional active payroll run status (e.g. DRAFT, CALCULATED, APPROVED, PAID) */
+  payrollRunStatus?: PayrollRunStatus | string;
   /** Optional selected disbursement row IDs */
   selectedRowIds?: (string | number)[];
   /** Optional selected disbursement objects */

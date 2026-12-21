@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useTransition } from 'react';
+import React, { useEffect, useMemo, useState, useTransition } from 'react';
 import type {
   AchBatchGenerationResult,
   PayrollDisbursement,
@@ -12,6 +12,7 @@ import {
   formatCurrency,
   formatPayrollDate,
   generateDisbursementsAchBatchContent,
+  getPayrollRunStatusBadgeTreatment,
   normalizePayrollDisbursementRecord,
 } from './payroll-entries-helpers';
 
@@ -24,6 +25,7 @@ export const PayrollDisbursementsHeader: React.FC<PayrollDisbursementsHeaderProp
   dataset,
   metrics: manualMetrics,
   payrollRunId,
+  payrollRunStatus,
   payrollCycleLabel,
   periodStart,
   periodEnd,
@@ -61,6 +63,55 @@ export const PayrollDisbursementsHeader: React.FC<PayrollDisbursementsHeaderProp
     type: 'success' | 'error';
     message: string;
   } | null>(null);
+
+  // Clear stale feedback when switching to a different payroll run
+  useEffect(() => {
+    setBatchFeedback(null);
+  }, [payrollRunId]);
+
+  const normalizedRunStatus = useMemo(() => {
+    if (!payrollRunStatus) return undefined;
+    const normalized = String(payrollRunStatus).toUpperCase().trim();
+    return normalized.length > 0 ? normalized : undefined;
+  }, [payrollRunStatus]);
+
+  const isRunStatusApproved =
+    normalizedRunStatus === undefined || normalizedRunStatus === 'APPROVED';
+
+  const payableDisbursementsCount = useMemo(() => {
+    const currentDataset =
+      activeDisbursements.length > 0 ? activeDisbursements : internalDisbursements;
+    return currentDataset.filter(
+      (record) =>
+        !record.deleted_at &&
+        classifyPayrollDisbursementStatus(record.status) !== 'CANCELLED' &&
+        Number(record.net_amount ?? 0) > 0,
+    ).length;
+  }, [activeDisbursements, internalDisbursements]);
+
+  // Only enforce payable entries when bound to a real PayrollRun status (keeps standalone template mode working)
+  const hasMissingPayableEntries =
+    normalizedRunStatus === 'APPROVED' && !isLoading && payableDisbursementsCount === 0;
+
+  const isRunEligibleForAch = isRunStatusApproved && !hasMissingPayableEntries;
+
+  const runStatusBadge = useMemo(() => {
+    if (!normalizedRunStatus) return null;
+    return getPayrollRunStatusBadgeTreatment(normalizedRunStatus);
+  }, [normalizedRunStatus]);
+
+  const achIneligibilityReason = useMemo(() => {
+    if (isRunEligibleForAch || !normalizedRunStatus) return null;
+    const runLabel =
+      payrollRunId !== undefined && payrollRunId !== '' ? `Payroll Run #${payrollRunId}` : 'This payroll run';
+    if (normalizedRunStatus === 'PAID') {
+      return `${runLabel} is already PAID. ACH batch files can only be generated for APPROVED runs — select an APPROVED run below or approve a new cycle.`;
+    }
+    if (hasMissingPayableEntries) {
+      return `${runLabel} has no payable payroll entries (net_total > 0) to disburse. Add entries in Payroll Entries or sync Time/Tips before generating an ACH file.`;
+    }
+    return `${runLabel} is currently ${normalizedRunStatus}. Approve this payroll run in Payroll Runs before generating an ACH batch file.`;
+  }, [isRunEligibleForAch, normalizedRunStatus, payrollRunId, hasMissingPayableEntries]);
 
   const effectiveIsGenerating =
     controlledIsGenerating !== undefined ? controlledIsGenerating : internalIsGenerating;
@@ -167,7 +218,7 @@ export const PayrollDisbursementsHeader: React.FC<PayrollDisbursementsHeaderProp
 
   // Primary Action: [ GENERATE ACH BATCH FILE ]
   const handleGenerateAchBatch = async () => {
-    if (effectiveIsGenerating) return;
+    if (effectiveIsGenerating || !isRunEligibleForAch) return;
 
     setInternalIsGenerating(true);
     setBatchFeedback(null);
@@ -327,9 +378,12 @@ export const PayrollDisbursementsHeader: React.FC<PayrollDisbursementsHeaderProp
       });
     } catch (err) {
       console.error('Error generating ACH batch file:', err);
+      const detail = err instanceof Error && err.message.trim() ? err.message.trim() : null;
       setBatchFeedback({
         type: 'error',
-        message: 'Failed to generate ACH batch file. Please verify banking details and retry.',
+        message: detail
+          ? `Failed to generate ACH batch file: ${detail}`
+          : 'Failed to generate ACH batch file. Please verify banking details and retry.',
       });
     } finally {
       setInternalIsGenerating(false);
@@ -443,6 +497,25 @@ export const PayrollDisbursementsHeader: React.FC<PayrollDisbursementsHeaderProp
                       {resolvedCycleBadge}
                     </span>
                   )}
+
+                  {/* Active Payroll Run Status Indicator */}
+                  {normalizedRunStatus && runStatusBadge && (
+                    <span
+                      data-testid="header-payroll-run-status-badge"
+                      data-run-status={normalizedRunStatus}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold tracking-wide uppercase border ${runStatusBadge.badgeClass}`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${runStatusBadge.dotClass}`}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {payrollRunId !== undefined && payrollRunId !== ''
+                          ? `Run #${payrollRunId} • ${normalizedRunStatus}`
+                          : normalizedRunStatus}
+                      </span>
+                    </span>
+                  )}
                 </div>
 
                 <p className="text-xs sm:text-sm text-[#5f5e5e] font-normal mt-0.5 max-w-3xl">
@@ -472,10 +545,13 @@ export const PayrollDisbursementsHeader: React.FC<PayrollDisbursementsHeaderProp
             <button
               type="button"
               onClick={handleGenerateAchBatch}
-              disabled={effectiveIsGenerating || isLoading}
+              disabled={effectiveIsGenerating || isLoading || !isRunEligibleForAch}
               data-testid="generate-ach-batch-btn"
               aria-label="GENERATE ACH BATCH FILE"
-              title="Generate NACHA / ACH direct deposit batch transmission file"
+              title={
+                achIneligibilityReason ??
+                'Generate NACHA / ACH direct deposit batch transmission file'
+              }
               className="group inline-flex items-center gap-2 px-5 py-2.5 bg-[#ae001a] hover:bg-[#8e0015] active:bg-[#720011] disabled:opacity-60 disabled:cursor-not-allowed text-white text-xs font-bold uppercase tracking-wider rounded-lg shadow-sm transition-all duration-200 cursor-pointer hover:shadow-md"
             >
               <span
@@ -484,14 +560,46 @@ export const PayrollDisbursementsHeader: React.FC<PayrollDisbursementsHeaderProp
                 }`}
                 aria-hidden="true"
               >
-                send_to_mobile
+                {normalizedRunStatus === 'PAID' ? 'verified' : 'send_to_mobile'}
               </span>
               <span>
-                {effectiveIsGenerating ? 'GENERATING ACH BATCH…' : 'GENERATE ACH BATCH FILE'}
+                {effectiveIsGenerating
+                  ? 'GENERATING ACH BATCH…'
+                  : normalizedRunStatus === 'PAID'
+                    ? 'ACH ALREADY DISBURSED (PAID)'
+                    : 'GENERATE ACH BATCH FILE'}
               </span>
             </button>
           </div>
         </div>
+
+        {/* Non-APPROVED Payroll Run Notice */}
+        {achIneligibilityReason && !batchFeedback && (
+          <div
+            role="note"
+            data-testid="ach-run-ineligible-banner"
+            className="mt-4 p-2.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-900 text-xs font-medium flex items-center justify-between gap-2 flex-wrap"
+          >
+            <div className="flex items-center gap-2">
+              <span
+                className="material-symbols-outlined text-sm text-amber-700 shrink-0"
+                aria-hidden="true"
+              >
+                info
+              </span>
+              <span>{achIneligibilityReason}</span>
+            </div>
+            {onNavigate && (
+              <button
+                type="button"
+                onClick={() => onNavigate(hasMissingPayableEntries ? 'payroll-entries' : 'payroll-runs')}
+                className="text-[11px] font-bold uppercase tracking-wider text-[#ae001a] hover:underline cursor-pointer shrink-0"
+              >
+                {hasMissingPayableEntries ? 'Go to Payroll Entries →' : 'Go to Payroll Runs →'}
+              </button>
+            )}
+          </div>
+        )}
 
         {/* ACH Batch Generation Feedback Banner */}
         {batchFeedback && (

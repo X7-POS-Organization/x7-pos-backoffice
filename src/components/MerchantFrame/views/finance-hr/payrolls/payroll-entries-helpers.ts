@@ -2817,9 +2817,6 @@ export const persistPayrollRunStatus = async (
 ): Promise<PayrollRun> => {
   const backendStatus = targetStatus.toLowerCase();
   const statusOnlyPayload = { status: backendStatus };
-  const fullPayload: Record<string, unknown> = approvedAt
-    ? { status: backendStatus, approved_at: approvedAt }
-    : statusOnlyPayload;
 
   let response: unknown;
   let primaryError: unknown;
@@ -2829,30 +2826,12 @@ export const persistPayrollRunStatus = async (
       `/payroll-runs/${encodeURIComponent(run.id)}`,
       {
         method: 'PUT',
-        body: JSON.stringify(fullPayload),
+        body: JSON.stringify(statusOnlyPayload),
       },
       'Failed to update payroll run status.',
     );
   } catch (putErr) {
     primaryError = putErr;
-
-    // If approved_at was included and rejected by DTO validation (forbidNonWhitelisted),
-    // retry PUT with only { status }.
-    if (approvedAt) {
-      try {
-        response = await apiRequest(
-          `/payroll-runs/${encodeURIComponent(run.id)}`,
-          {
-            method: 'PUT',
-            body: JSON.stringify(statusOnlyPayload),
-          },
-          'Failed to update payroll run status.',
-        );
-        primaryError = null;
-      } catch (retryPutErr) {
-        primaryError = retryPutErr;
-      }
-    }
 
     // Fallback to PATCH only if PUT did not succeed (e.g. controllers using @Patch)
     if (primaryError) {

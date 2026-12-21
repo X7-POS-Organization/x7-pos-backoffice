@@ -105,11 +105,13 @@ export const PayrollDisbursementsView: React.FC<PayrollDisbursementsViewProps> =
             targetId !== undefined
               ? runs.find((r) => String(r.id) === String(targetId))
               : undefined;
-          const latestApprovedOrPaid = runs.find((r) => {
-            const st = String(r.status ?? '').toUpperCase();
-            return st === 'APPROVED' || st === 'PAID';
-          });
-          resolvedRun = matched ?? latestApprovedOrPaid ?? runs[0];
+          const latestApproved = runs.find(
+            (r) => String(r.status ?? '').toUpperCase() === 'APPROVED',
+          );
+          const latestPaid = runs.find(
+            (r) => String(r.status ?? '').toUpperCase() === 'PAID',
+          );
+          resolvedRun = matched ?? latestApproved ?? latestPaid ?? runs[0];
           setPayrollRun(resolvedRun);
           setActiveRunId(resolvedRun.id);
         } else {
@@ -222,6 +224,30 @@ export const PayrollDisbursementsView: React.FC<PayrollDisbursementsViewProps> =
     const numericRunId = Number(activeRunId ?? payrollRun?.id);
     if (!Number.isFinite(numericRunId) || numericRunId <= 0) {
       const msg = 'Select a valid approved payroll run before generating an ACH file.';
+      setErrorNotice(msg);
+      throw new Error(msg);
+    }
+
+    const currentRunStatus = payrollRun?.status
+      ? String(payrollRun.status).toUpperCase().trim()
+      : undefined;
+    if (currentRunStatus && currentRunStatus !== 'APPROVED') {
+      const msg =
+        currentRunStatus === 'PAID'
+          ? `Payroll run ${numericRunId} is already in 'paid' status. Select an 'approved' payroll run to generate an ACH disbursement file.`
+          : `Payroll run ${numericRunId} must be in 'approved' status to generate an ACH disbursement file (current status: '${currentRunStatus.toLowerCase()}').`;
+      setErrorNotice(msg);
+      throw new Error(msg);
+    }
+
+    const payableCount = disbursements.filter(
+      (item) =>
+        !item.deleted_at &&
+        classifyPayrollDisbursementStatus(item.status) !== 'CANCELLED' &&
+        Number(item.net_amount ?? 0) > 0,
+    ).length;
+    if (payableCount === 0) {
+      const msg = `Payroll run ${numericRunId} has no payable payroll entries (net_total > 0) to disburse.`;
       setErrorNotice(msg);
       throw new Error(msg);
     }
@@ -354,6 +380,7 @@ export const PayrollDisbursementsView: React.FC<PayrollDisbursementsViewProps> =
       <PayrollDisbursementsHeader
         disbursements={disbursements}
         payrollRunId={activeRunId}
+        payrollRunStatus={payrollRun?.status}
         payrollCycleLabel={payrollCycleLabel}
         periodStart={periodStart ?? payrollRun?.period_start}
         periodEnd={periodEnd ?? payrollRun?.period_end}
@@ -454,6 +481,7 @@ export const PayrollDisbursementsView: React.FC<PayrollDisbursementsViewProps> =
         disbursements={disbursements}
         payrollEntries={payrollEntries}
         payrollRunId={activeRunId}
+        payrollRunStatus={payrollRun?.status}
         selectedRowIds={selectedRowIds}
         onTransmitAchBatch={handleTransmitAchBatch}
         onRetryFailedTransfers={(_retried, updatedAll) => setDisbursements(updatedAll)}

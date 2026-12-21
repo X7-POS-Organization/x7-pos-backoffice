@@ -393,11 +393,67 @@ describe('PayrollDisbursementsHeader Component', () => {
 
       await waitFor(() => {
         expect(screen.getByTestId('ach-batch-feedback-banner')).toHaveTextContent(
-          /Failed to generate ACH batch file/i,
+          /Failed to generate ACH batch file: Bank clearing gateway error/i,
         );
       });
 
       consoleErrorSpy.mockRestore();
+    });
+
+    it('disables ACH generation and shows run status notice when payrollRunStatus is PAID or DRAFT', () => {
+      const handleNavigate = vi.fn();
+      const { rerender } = render(
+        <PayrollDisbursementsHeader
+          disbursements={SAMPLE_DISBURSEMENTS}
+          payrollRunId={5}
+          payrollRunStatus="PAID"
+          onNavigate={handleNavigate}
+        />,
+      );
+
+      expect(screen.getByTestId('header-payroll-run-status-badge')).toHaveTextContent(
+        /Run #5 • PAID/i,
+      );
+      expect(screen.getByTestId('generate-ach-batch-btn')).toBeDisabled();
+      expect(screen.getByTestId('generate-ach-batch-btn')).toHaveTextContent(
+        /ACH ALREADY DISBURSED \(PAID\)/i,
+      );
+      expect(screen.getByTestId('ach-run-ineligible-banner')).toHaveTextContent(
+        /Payroll Run #5 is already PAID/i,
+      );
+
+      rerender(
+        <PayrollDisbursementsHeader
+          disbursements={SAMPLE_DISBURSEMENTS}
+          payrollRunId={6}
+          payrollRunStatus="DRAFT"
+          onNavigate={handleNavigate}
+        />,
+      );
+
+      expect(screen.getByTestId('header-payroll-run-status-badge')).toHaveTextContent(
+        /Run #6 • DRAFT/i,
+      );
+      expect(screen.getByTestId('generate-ach-batch-btn')).toBeDisabled();
+      expect(screen.getByTestId('ach-run-ineligible-banner')).toHaveTextContent(
+        /Payroll Run #6 is currently DRAFT/i,
+      );
+
+      rerender(
+        <PayrollDisbursementsHeader
+          disbursements={[]}
+          payrollRunId={6}
+          payrollRunStatus="APPROVED"
+          onNavigate={handleNavigate}
+        />,
+      );
+
+      expect(screen.getByTestId('generate-ach-batch-btn')).toBeDisabled();
+      expect(screen.getByTestId('ach-run-ineligible-banner')).toHaveTextContent(
+        /Payroll Run #6 has no payable payroll entries \(net_total > 0\) to disburse/i,
+      );
+      fireEvent.click(screen.getByRole('button', { name: /Go to Payroll Entries/i }));
+      expect(handleNavigate).toHaveBeenCalledWith('payroll-entries');
     });
 
     it('shows loading indicator and disables action button when isLoading or isGeneratingBatch is true', () => {

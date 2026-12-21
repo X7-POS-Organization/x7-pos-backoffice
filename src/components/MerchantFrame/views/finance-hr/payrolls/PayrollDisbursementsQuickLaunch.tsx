@@ -25,6 +25,7 @@ export const PayrollDisbursementsQuickLaunch: React.FC<PayrollDisbursementsQuick
   payrollEntries = [],
   entries = [],
   payrollRunId,
+  payrollRunStatus,
   selectedRowIds = [],
   selectedDisbursements,
   onTransmitAchBatch,
@@ -105,9 +106,18 @@ export const PayrollDisbursementsQuickLaunch: React.FC<PayrollDisbursementsQuick
     }, 5000);
   };
 
+  const normalizedRunStatus = useMemo(() => {
+    if (!payrollRunStatus) return undefined;
+    const normalized = String(payrollRunStatus).toUpperCase().trim();
+    return normalized.length > 0 ? normalized : undefined;
+  }, [payrollRunStatus]);
+
+  const isRunEligibleForAch =
+    normalizedRunStatus === undefined || normalizedRunStatus === 'APPROVED';
+
   // ── Action 1: [ TRANSMIT ACH BATCH ] ──────────────────────────────────────
   const handleTransmitAchBatch = async () => {
-    if (isProcessing || isLoading || activeNonCancelledCount === 0) return;
+    if (isProcessing || isLoading || activeNonCancelledCount === 0 || !isRunEligibleForAch) return;
 
     setIsProcessing(true);
     setActiveAction('transmit');
@@ -145,7 +155,13 @@ export const PayrollDisbursementsQuickLaunch: React.FC<PayrollDisbursementsQuick
       );
     } catch (err) {
       console.error('Failed to transmit ACH batch:', err);
-      showFeedback('Failed to transmit ACH batch file to bank clearinghouse.', 'error');
+      const detail = err instanceof Error && err.message.trim() ? err.message.trim() : null;
+      showFeedback(
+        detail
+          ? `Failed to transmit ACH batch file: ${detail}`
+          : 'Failed to transmit ACH batch file to bank clearinghouse.',
+        'error',
+      );
     } finally {
       setIsProcessing(false);
       setActiveAction(null);
@@ -312,9 +328,13 @@ export const PayrollDisbursementsQuickLaunch: React.FC<PayrollDisbursementsQuick
           <button
             type="button"
             onClick={() => void handleTransmitAchBatch()}
-            disabled={busy || activeNonCancelledCount === 0}
+            disabled={busy || activeNonCancelledCount === 0 || !isRunEligibleForAch}
             data-testid="quick-action-transmit-ach-batch"
-            title="Transmit NACHA / ACH direct deposit batch file to the bank"
+            title={
+              !isRunEligibleForAch && normalizedRunStatus
+                ? `ACH transmission requires an APPROVED payroll run (current status: ${normalizedRunStatus})`
+                : 'Transmit NACHA / ACH direct deposit batch file to the bank'
+            }
             className="group px-3.5 py-2 bg-[#ae001a] hover:bg-[#8e0015] active:bg-[#720011] disabled:hover:bg-zinc-800 disabled:bg-zinc-800 text-white font-bold text-[11px] uppercase tracking-wider rounded-lg border border-red-700 hover:border-[#ae001a] transition-all duration-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shadow-xs hover:shadow-md"
           >
             <span
