@@ -141,7 +141,7 @@ export const LoyaltyCouponsHeader: React.FC<LoyaltyCouponsHeaderProps> = ({
       data-testid="loyalty-coupons-header"
     >
       {/* ── 1. Standalone Header Card Workspace (OnlineStoresView standard) ─ */}
-      <div className="bg-white border border-[#e8e2d8] rounded-xl p-6 shadow-sm">
+      <div className="bg-white border border-[#e8e2d8] p-6 rounded shadow-sm">
         <div>
           <div className="flex items-center gap-2.5">
             <span
@@ -150,9 +150,9 @@ export const LoyaltyCouponsHeader: React.FC<LoyaltyCouponsHeaderProps> = ({
             >
               confirmation_number
             </span>
-            <h1 className="text-[#ae001a] font-bold text-heading-lg tracking-wider uppercase font-sans">
+            <h2 className="text-[#ae001a] font-bold text-heading-lg tracking-wider uppercase font-sans">
               {title}
-            </h1>
+            </h2>
           </div>
           <p className="text-[#5f5e5e] text-body-sm font-sans mt-1">
             {description}

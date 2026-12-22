@@ -12,23 +12,13 @@ import {
   type LoyaltyCoupon,
   type LoyaltyCustomer,
 } from './types';
+import { LOYALTY_NAV_TAB_TO_MERCHANT_VIEW } from './loyalty-customers-helpers';
 import { LoyaltyCouponsHeader } from './LoyaltyCouponsHeader';
 import { LoyaltyCouponsGrid } from './LoyaltyCouponsGrid';
 import { LoyaltyCouponsQuickLaunch } from './LoyaltyCouponsQuickLaunch';
 import { LoyaltyNavHub } from './LoyaltyNavHub';
 import { GenerateLoyaltyCouponModal } from './GenerateLoyaltyCouponModal';
 import { IssueBatchCouponsModal } from './IssueBatchCouponsModal';
-
-const NAV_TAB_TO_MERCHANT_VIEW: Record<LoyaltySubModuleId, string> = {
-  [LoyaltySubModuleId.CUSTOMERS]: 'loyalty-customers',
-  [LoyaltySubModuleId.COUPONS]: 'loyalty-coupons',
-  [LoyaltySubModuleId.POINT_TRANSACTIONS]: 'loyalty-point-transactions',
-  [LoyaltySubModuleId.REDEMPTIONS]: 'loyalty-rewards-redemptions',
-  [LoyaltySubModuleId.PROGRAMS]: 'loyalty-programs',
-  [LoyaltySubModuleId.REWARDS]: 'loyalty-rewards',
-  [LoyaltySubModuleId.TIERS]: 'loyalty-tiers',
-  [LoyaltySubModuleId.ANALYTICS]: 'loyalty-system-hub',
-};
 
 export interface LoyaltyCouponsViewProps {
   onNavigate?: (view: string) => void;
@@ -61,11 +51,11 @@ export const LoyaltyCouponsView: React.FC<LoyaltyCouponsViewProps> = ({
     try {
       const [couponsRes, membersRes] = await Promise.allSettled([
         getWithFallback<MaybeEnvelopedList<LoyaltyCoupon>>(
-          ['/v1/loyalty-coupons', '/loyalty-coupons'],
+          ['/loyalty-coupons'],
           'Failed to load loyalty coupons.',
         ),
         getWithFallback<MaybeEnvelopedList<LoyaltyCustomer>>(
-          ['/v1/loyalty-customers?limit=100', '/loyalty-customers?limit=100'],
+          ['/loyalty-customers?limit=100'],
           'Failed to load loyalty members.',
         ),
       ]);
@@ -111,7 +101,7 @@ export const LoyaltyCouponsView: React.FC<LoyaltyCouponsViewProps> = ({
   }, [hydrateCoupons]);
 
   const handleNavHubChange = (id: LoyaltySubModuleId) => {
-    const viewKey = NAV_TAB_TO_MERCHANT_VIEW[id];
+    const viewKey = LOYALTY_NAV_TAB_TO_MERCHANT_VIEW[id];
     onNavigate?.(viewKey);
   };
 

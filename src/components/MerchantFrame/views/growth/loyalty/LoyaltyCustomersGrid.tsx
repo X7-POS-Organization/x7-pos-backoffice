@@ -15,10 +15,7 @@ import {
   type ColumnOption,
   type TableDensity,
 } from '@/shared/components/TableOptionsMenu';
-import {
-  getDensityPadding,
-  useTablePagination,
-} from '@/shared/components/tableOptionsHelpers';
+import { useTablePagination } from '@/shared/components/tableOptionsHelpers';
 import { SideDrawer } from '@/shared/components/SideDrawer';
 import { AppModal } from '@/shared/components/AppModal';
 import {
@@ -124,7 +121,7 @@ export const LoyaltyCustomersGrid: React.FC<LoyaltyCustomersGridProps> = ({
     setError(null);
     try {
       const response = await getWithFallback<MaybeEnvelopedList<LoyaltyCustomer>>(
-        ['/v1/loyalty-customers', '/loyalty-customers'],
+        ['/loyalty-customers'],
         'Failed to retrieve loyalty customers.',
       );
       const list = unwrapList(response);
@@ -242,7 +239,12 @@ export const LoyaltyCustomersGrid: React.FC<LoyaltyCustomersGridProps> = ({
   };
 
   const activeLoading = propIsLoading ?? loading;
-  const densityPadding = getDensityPadding(rowDensity);
+  const cellPadding =
+    rowDensity === 'compact'
+      ? 'py-2 px-3'
+      : rowDensity === 'spacious'
+      ? 'py-4 px-3'
+      : 'py-3 px-3';
 
   const visibleColumnCount = useMemo(() => {
     const baseCount = CUSTOMER_GRID_COLUMNS.filter(
@@ -304,19 +306,11 @@ export const LoyaltyCustomersGrid: React.FC<LoyaltyCustomersGridProps> = ({
       if (onDeleteCustomer) {
         await onDeleteCustomer(customerToDeactivate);
       } else {
-        try {
-          await apiRequest<void>(
-            `/v1/loyalty-customers/${encodeURIComponent(customerToDeactivate.id)}`,
-            { method: 'DELETE' },
-            'Failed to deactivate loyalty customer.',
-          );
-        } catch {
-          await apiRequest<void>(
-            `/loyalty-customers/${encodeURIComponent(customerToDeactivate.id)}`,
-            { method: 'DELETE' },
-            'Failed to deactivate loyalty customer.',
-          );
-        }
+        await apiRequest<void>(
+          `/loyalty-customers/${encodeURIComponent(customerToDeactivate.id)}`,
+          { method: 'DELETE' },
+          'Failed to deactivate loyalty customer.',
+        );
       }
 
       const updated = internalCustomers.map((item) =>
@@ -495,12 +489,27 @@ export const LoyaltyCustomersGrid: React.FC<LoyaltyCustomersGridProps> = ({
         </div>
       )}
 
-      <div className="w-full overflow-x-auto">
-        <table className="w-full border-collapse text-left">
+      <div className="w-full">
+        <table className="w-full table-fixed border-collapse text-left">
+          <colgroup>
+            {onSelectionChange && <col className="w-10" />}
+            {visibleColumns.customer !== false && <col className="w-[23%]" />}
+            {visibleColumns.program !== false && <col className="w-[15%]" />}
+            {visibleColumns.tier !== false && <col className="w-[12%]" />}
+            {visibleColumns.currentPoints !== false && (
+              <col className="w-[11%]" />
+            )}
+            {visibleColumns.lifetimePoints !== false && (
+              <col className="w-[11%]" />
+            )}
+            {visibleColumns.joinedAt !== false && <col className="w-[11%]" />}
+            {visibleColumns.status !== false && <col className="w-[9%]" />}
+            {visibleColumns.actions !== false && <col className="w-[8%]" />}
+          </colgroup>
           <thead>
             <tr className="bg-[#ece8e0] border-b border-[#e8e2d8] text-[11px] font-bold uppercase tracking-wider text-[#5f5e5e]">
               {onSelectionChange && (
-                <th className="py-3 px-4 w-10">
+                <th className="py-3 px-3 w-10 align-middle">
                   <input
                     type="checkbox"
                     checked={allVisibleSelected}
@@ -511,32 +520,32 @@ export const LoyaltyCustomersGrid: React.FC<LoyaltyCustomersGridProps> = ({
                 </th>
               )}
               {visibleColumns.customer !== false && (
-                <th className="py-3 px-4 whitespace-nowrap">Customer</th>
+                <th className="py-3 px-3 align-middle">Customer</th>
               )}
               {visibleColumns.program !== false && (
-                <th className="py-3 px-4 whitespace-nowrap">Program</th>
+                <th className="py-3 px-3 align-middle">Program</th>
               )}
               {visibleColumns.tier !== false && (
-                <th className="py-3 px-4 whitespace-nowrap">Tier</th>
+                <th className="py-3 px-3 align-middle">Tier</th>
               )}
               {visibleColumns.currentPoints !== false && (
-                <th className="py-3 px-4 whitespace-nowrap text-right">
+                <th className="py-3 px-3 align-middle text-right">
                   Current Points
                 </th>
               )}
               {visibleColumns.lifetimePoints !== false && (
-                <th className="py-3 px-4 whitespace-nowrap text-right">
+                <th className="py-3 px-3 align-middle text-right">
                   Lifetime Points
                 </th>
               )}
               {visibleColumns.joinedAt !== false && (
-                <th className="py-3 px-4 whitespace-nowrap">Joined Date</th>
+                <th className="py-3 px-3 align-middle">Joined Date</th>
               )}
               {visibleColumns.status !== false && (
-                <th className="py-3 px-4 whitespace-nowrap text-center">Status</th>
+                <th className="py-3 px-3 align-middle text-center">Status</th>
               )}
               {visibleColumns.actions !== false && (
-                <th className="py-3 px-4 whitespace-nowrap text-center">Actions</th>
+                <th className="py-3 px-3 align-middle text-center">Actions</th>
               )}
             </tr>
           </thead>
@@ -594,7 +603,7 @@ export const LoyaltyCustomersGrid: React.FC<LoyaltyCustomersGridProps> = ({
                     >
                       {onSelectionChange && (
                         <td
-                          className="py-3 px-4"
+                          className="py-3 px-3 align-middle"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <input
@@ -610,8 +619,8 @@ export const LoyaltyCustomersGrid: React.FC<LoyaltyCustomersGridProps> = ({
                       )}
 
                       {visibleColumns.customer !== false && (
-                        <td className={`${densityPadding} whitespace-nowrap`}>
-                          <div className="flex items-center gap-2">
+                        <td className={`${cellPadding} align-middle break-words`}>
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <span
                               className={`material-symbols-outlined text-[18px] text-[#5f5e5e] shrink-0 transition-transform duration-200 ${
                                 isExpanded ? 'rotate-90 text-[#ae001a]' : ''
@@ -626,7 +635,7 @@ export const LoyaltyCustomersGrid: React.FC<LoyaltyCustomersGridProps> = ({
                             >
                               loyalty
                             </span>
-                            <span className="font-extrabold text-[#1d1c17] text-xs sm:text-sm tracking-wide">
+                            <span className="font-extrabold text-[#1d1c17] text-xs sm:text-sm tracking-wide break-words">
                               {group.programName}
                             </span>
                             <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-[#e8e2d8]/70 text-[#5f5e5e]">
@@ -638,37 +647,37 @@ export const LoyaltyCustomersGrid: React.FC<LoyaltyCustomersGridProps> = ({
                       )}
 
                       {visibleColumns.program !== false && (
-                        <td className={`${densityPadding} whitespace-nowrap text-[11px] font-semibold text-[#5f5e5e]`}>
+                        <td className={`${cellPadding} align-middle break-words text-[11px] font-semibold text-[#5f5e5e]`}>
                           Program Group
                         </td>
                       )}
 
                       {visibleColumns.tier !== false && (
-                        <td className={`${densityPadding} whitespace-nowrap text-[11px] text-[#5f5e5e]`}>
+                        <td className={`${cellPadding} align-middle break-words text-[11px] text-[#5f5e5e]`}>
                           —
                         </td>
                       )}
 
                       {visibleColumns.currentPoints !== false && (
-                        <td className={`${densityPadding} whitespace-nowrap text-right font-mono font-bold text-[#ae001a] tabular-nums`}>
+                        <td className={`${cellPadding} align-middle break-words text-right font-mono font-bold text-[#ae001a] tabular-nums`}>
                           {formatPoints(group.totalCurrentPoints)}
                         </td>
                       )}
 
                       {visibleColumns.lifetimePoints !== false && (
-                        <td className={`${densityPadding} whitespace-nowrap text-right font-mono font-bold text-[#1d1c17] tabular-nums`}>
+                        <td className={`${cellPadding} align-middle break-words text-right font-mono font-bold text-[#1d1c17] tabular-nums`}>
                           {formatPoints(group.totalLifetimePoints)}
                         </td>
                       )}
 
                       {visibleColumns.joinedAt !== false && (
-                        <td className={`${densityPadding} whitespace-nowrap text-[11px] text-[#5f5e5e]`}>
+                        <td className={`${cellPadding} align-middle break-words text-[11px] text-[#5f5e5e]`}>
                           —
                         </td>
                       )}
 
                       {visibleColumns.status !== false && (
-                        <td className={`${densityPadding} whitespace-nowrap text-center`}>
+                        <td className={`${cellPadding} align-middle break-words text-center`}>
                           <span className="inline-block px-2 py-0.5 text-[10px] font-bold rounded uppercase bg-emerald-100 text-emerald-700">
                             {group.activeCount} Active
                           </span>
@@ -676,7 +685,7 @@ export const LoyaltyCustomersGrid: React.FC<LoyaltyCustomersGridProps> = ({
                       )}
 
                       {visibleColumns.actions !== false && (
-                        <td className={`${densityPadding} whitespace-nowrap text-center text-[11px] font-semibold text-[#5f5e5e]`}>
+                        <td className={`${cellPadding} align-middle break-words text-center text-[11px] font-semibold text-[#5f5e5e]`}>
                           {isExpanded ? 'Hide' : 'Show'}
                         </td>
                       )}
@@ -707,7 +716,7 @@ export const LoyaltyCustomersGrid: React.FC<LoyaltyCustomersGridProps> = ({
                           >
                             {onSelectionChange && (
                               <td
-                                className="py-3 px-4 pl-6"
+                                className="py-3 px-3 align-middle"
                                 onClick={(e) => e.stopPropagation()}
                               >
                                 <input
@@ -724,14 +733,14 @@ export const LoyaltyCustomersGrid: React.FC<LoyaltyCustomersGridProps> = ({
 
                             {visibleColumns.customer !== false && (
                               <td
-                                className={`${densityPadding} whitespace-nowrap pl-8`}
+                                className={`${cellPadding} pl-6 align-middle break-words`}
                               >
                                 <div className="flex flex-col">
-                                  <span className="font-bold text-[#1d1c17]">
+                                  <span className="font-bold text-[#1d1c17] break-words">
                                     {getLoyaltyCustomerDisplayName(record)}
                                   </span>
                                   {record.customer?.email && (
-                                    <span className="text-[11px] text-[#5f5e5e]">
+                                    <span className="text-[11px] text-[#5f5e5e] break-all">
                                       {record.customer.email}
                                     </span>
                                   )}
@@ -740,30 +749,32 @@ export const LoyaltyCustomersGrid: React.FC<LoyaltyCustomersGridProps> = ({
                             )}
 
                             {visibleColumns.program !== false && (
-                              <td className={`${densityPadding} whitespace-nowrap`}>
-                                <span className="text-[#5f5e5e] font-medium">
+                              <td className={`${cellPadding} align-middle break-words`}>
+                                <span className="text-[#5f5e5e] font-medium break-words">
                                   {getLoyaltyProgramName(record)}
                                 </span>
                               </td>
                             )}
 
                             {visibleColumns.tier !== false && (
-                              <td className={`${densityPadding} whitespace-nowrap`}>
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#f2ede5] border border-[#e8e2d8] text-[11px] font-bold text-[#1d1c17]">
+                              <td className={`${cellPadding} align-middle break-words`}>
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#f2ede5] border border-[#e8e2d8] text-[11px] font-bold text-[#1d1c17] max-w-full">
                                   <span
-                                    className="material-symbols-outlined text-[14px] text-amber-600"
+                                    className="material-symbols-outlined text-[14px] text-amber-600 shrink-0"
                                     aria-hidden="true"
                                   >
                                     military_tech
                                   </span>
-                                  <span>{getLoyaltyTierName(record)}</span>
+                                  <span className="break-words">
+                                    {getLoyaltyTierName(record)}
+                                  </span>
                                 </span>
                               </td>
                             )}
 
                             {visibleColumns.currentPoints !== false && (
                               <td
-                                className={`${densityPadding} whitespace-nowrap text-right font-mono font-bold text-[#ae001a] tabular-nums`}
+                                className={`${cellPadding} align-middle break-words text-right font-mono font-bold text-[#ae001a] tabular-nums`}
                               >
                                 {formatPoints(currentPts)}
                               </td>
@@ -771,7 +782,7 @@ export const LoyaltyCustomersGrid: React.FC<LoyaltyCustomersGridProps> = ({
 
                             {visibleColumns.lifetimePoints !== false && (
                               <td
-                                className={`${densityPadding} whitespace-nowrap text-right font-mono font-semibold text-[#1d1c17] tabular-nums`}
+                                className={`${cellPadding} align-middle break-words text-right font-mono font-semibold text-[#1d1c17] tabular-nums`}
                               >
                                 {formatPoints(lifetimePts)}
                               </td>
@@ -779,7 +790,7 @@ export const LoyaltyCustomersGrid: React.FC<LoyaltyCustomersGridProps> = ({
 
                             {visibleColumns.joinedAt !== false && (
                               <td
-                                className={`${densityPadding} whitespace-nowrap text-[#5f5e5e]`}
+                                className={`${cellPadding} align-middle break-words text-[#5f5e5e]`}
                               >
                                 {formatJoinedDate(
                                   getLoyaltyCustomerJoinedAt(record),
@@ -789,11 +800,11 @@ export const LoyaltyCustomersGrid: React.FC<LoyaltyCustomersGridProps> = ({
 
                             {visibleColumns.status !== false && (
                               <td
-                                className={`${densityPadding} whitespace-nowrap text-center`}
+                                className={`${cellPadding} align-middle break-words text-center`}
                               >
                                 <span
                                   data-testid={`loyalty-customer-status-${record.id}`}
-                                  className={`inline-block px-2.5 py-0.5 text-[10px] font-bold rounded uppercase tracking-wider ${
+                                  className={`inline-block px-2 py-0.5 text-[10px] font-bold rounded uppercase tracking-wider ${
                                     active
                                       ? 'bg-emerald-100 text-emerald-700'
                                       : 'bg-zinc-200 text-zinc-700'
@@ -806,10 +817,10 @@ export const LoyaltyCustomersGrid: React.FC<LoyaltyCustomersGridProps> = ({
 
                             {visibleColumns.actions !== false && (
                               <td
-                                className={`${densityPadding} whitespace-nowrap text-center`}
+                                className={`${cellPadding} align-middle text-center`}
                                 onClick={(e) => e.stopPropagation()}
                               >
-                                <div className="flex justify-center gap-3">
+                                <div className="flex flex-wrap justify-center gap-1.5">
                                   <button
                                     type="button"
                                     onClick={() => handleInspect(record)}
@@ -877,7 +888,7 @@ export const LoyaltyCustomersGrid: React.FC<LoyaltyCustomersGridProps> = ({
                   >
                     {onSelectionChange && (
                       <td
-                        className="py-3 px-4"
+                        className="py-3 px-3 align-middle"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <input
@@ -891,13 +902,13 @@ export const LoyaltyCustomersGrid: React.FC<LoyaltyCustomersGridProps> = ({
                     )}
 
                     {visibleColumns.customer !== false && (
-                      <td className={`${densityPadding} whitespace-nowrap`}>
+                      <td className={`${cellPadding} align-middle break-words`}>
                         <div className="flex flex-col">
-                          <span className="font-bold text-[#1d1c17]">
+                          <span className="font-bold text-[#1d1c17] break-words">
                             {getLoyaltyCustomerDisplayName(record)}
                           </span>
                           {record.customer?.email && (
-                            <span className="text-[11px] text-[#5f5e5e]">
+                            <span className="text-[11px] text-[#5f5e5e] break-all">
                               {record.customer.email}
                             </span>
                           )}
@@ -906,30 +917,32 @@ export const LoyaltyCustomersGrid: React.FC<LoyaltyCustomersGridProps> = ({
                     )}
 
                     {visibleColumns.program !== false && (
-                      <td className={`${densityPadding} whitespace-nowrap`}>
-                        <span className="font-semibold text-[#1d1c17]">
+                      <td className={`${cellPadding} align-middle break-words`}>
+                        <span className="font-semibold text-[#1d1c17] break-words">
                           {getLoyaltyProgramName(record)}
                         </span>
                       </td>
                     )}
 
                     {visibleColumns.tier !== false && (
-                      <td className={`${densityPadding} whitespace-nowrap`}>
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#f2ede5] border border-[#e8e2d8] text-[11px] font-bold text-[#1d1c17]">
+                      <td className={`${cellPadding} align-middle break-words`}>
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#f2ede5] border border-[#e8e2d8] text-[11px] font-bold text-[#1d1c17] max-w-full">
                           <span
-                            className="material-symbols-outlined text-[14px] text-amber-600"
+                            className="material-symbols-outlined text-[14px] text-amber-600 shrink-0"
                             aria-hidden="true"
                           >
                             military_tech
                           </span>
-                          <span>{getLoyaltyTierName(record)}</span>
+                          <span className="break-words">
+                            {getLoyaltyTierName(record)}
+                          </span>
                         </span>
                       </td>
                     )}
 
                     {visibleColumns.currentPoints !== false && (
                       <td
-                        className={`${densityPadding} whitespace-nowrap text-right font-mono font-bold text-[#ae001a] tabular-nums`}
+                        className={`${cellPadding} align-middle break-words text-right font-mono font-bold text-[#ae001a] tabular-nums`}
                       >
                         {formatPoints(currentPts)}
                       </td>
@@ -937,7 +950,7 @@ export const LoyaltyCustomersGrid: React.FC<LoyaltyCustomersGridProps> = ({
 
                     {visibleColumns.lifetimePoints !== false && (
                       <td
-                        className={`${densityPadding} whitespace-nowrap text-right font-mono font-semibold text-[#1d1c17] tabular-nums`}
+                        className={`${cellPadding} align-middle break-words text-right font-mono font-semibold text-[#1d1c17] tabular-nums`}
                       >
                         {formatPoints(lifetimePts)}
                       </td>
@@ -945,7 +958,7 @@ export const LoyaltyCustomersGrid: React.FC<LoyaltyCustomersGridProps> = ({
 
                     {visibleColumns.joinedAt !== false && (
                       <td
-                        className={`${densityPadding} whitespace-nowrap text-[#5f5e5e]`}
+                        className={`${cellPadding} align-middle break-words text-[#5f5e5e]`}
                       >
                         {formatJoinedDate(getLoyaltyCustomerJoinedAt(record))}
                       </td>
@@ -953,11 +966,11 @@ export const LoyaltyCustomersGrid: React.FC<LoyaltyCustomersGridProps> = ({
 
                     {visibleColumns.status !== false && (
                       <td
-                        className={`${densityPadding} whitespace-nowrap text-center`}
+                        className={`${cellPadding} align-middle break-words text-center`}
                       >
                         <span
                           data-testid={`loyalty-customer-status-${record.id}`}
-                          className={`inline-block px-2.5 py-0.5 text-[10px] font-bold rounded uppercase tracking-wider ${
+                          className={`inline-block px-2 py-0.5 text-[10px] font-bold rounded uppercase tracking-wider ${
                             active
                               ? 'bg-emerald-100 text-emerald-700'
                               : 'bg-zinc-200 text-zinc-700'
@@ -970,10 +983,10 @@ export const LoyaltyCustomersGrid: React.FC<LoyaltyCustomersGridProps> = ({
 
                     {visibleColumns.actions !== false && (
                       <td
-                        className={`${densityPadding} whitespace-nowrap text-center`}
+                        className={`${cellPadding} align-middle text-center`}
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <div className="flex justify-center gap-3">
+                        <div className="flex flex-wrap justify-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => handleInspect(record)}

@@ -81,9 +81,13 @@ export const OnlineOrdersDevSimulator: React.FC<OnlineOrdersDevSimulatorProps> =
         // ignore
       }
     }
-    if (!targetStoreId) targetStoreId = 1;
+    if (!targetStoreId) {
+      throw new Error(
+        'No online store or products for this merchant. Run npm run seed:demo.'
+      );
+    }
 
-    let targetCustomerId = 1;
+    let targetCustomerId: number | undefined;
     try {
       const custRes = await fetch(`${API_BASE}/customers?limit=5`, { headers });
       if (custRes.ok) {
@@ -96,6 +100,54 @@ export const OnlineOrdersDevSimulator: React.FC<OnlineOrdersDevSimulatorProps> =
       }
     } catch {
       // ignore
+    }
+    if (!targetCustomerId) {
+      throw new Error(
+        'No customer found for this merchant. Create a customer before simulating online orders.'
+      );
+    }
+
+    // Resolve valid product IDs (1 main course food dish + 1 beverage) before creating the order
+    let p1: number | undefined;
+    let p2: number | undefined;
+    try {
+      const prodRes = await fetch(`${API_BASE}/products?limit=50`, { headers });
+      if (prodRes.ok) {
+        const prodData = await prodRes.json();
+        const prodList: Array<{ id: number; name?: string }> = Array.isArray(prodData)
+          ? prodData
+          : prodData.data || prodData.items || [];
+        if (prodList.length > 0) {
+          const isBev = (n?: string) => {
+            const s = (n || '').toLowerCase();
+            return s.includes('latte') || s.includes('cappuccino') || s.includes('coffee') ||
+                   s.includes('cafe') || s.includes('tea') || s.includes('soda') ||
+                   s.includes('juice') || s.includes('water') || s.includes('drink') ||
+                   s.includes('beer') || s.includes('wine') || s.includes('cocktail');
+          };
+          const isDessertOrApp = (n?: string) => {
+            const s = (n || '').toLowerCase();
+            return s.includes('croissant') || s.includes('cake') || s.includes('pie') ||
+                   s.includes('salad') || s.includes('soup') || s.includes('dessert');
+          };
+
+          const mainItem = prodList.find((p) => !isBev(p.name) && !isDessertOrApp(p.name)) ||
+                           prodList.find((p) => !isBev(p.name)) || prodList[0];
+          const bevItem = prodList.find((p) => isBev(p.name)) ||
+                          prodList.find((p) => p.id !== mainItem.id) || mainItem;
+
+          p1 = mainItem.id;
+          p2 = bevItem.id;
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    if (!p1 || !p2) {
+      throw new Error(
+        'No online store or products for this merchant. Run npm run seed:demo.'
+      );
     }
 
     const res = await fetch(`${API_BASE}/online-orders`, {
@@ -119,43 +171,6 @@ export const OnlineOrdersDevSimulator: React.FC<OnlineOrdersDevSimulatorProps> =
     const orderId = orderJson.data?.id || orderJson.id;
 
     if (orderId) {
-      // Find valid product ids: 1 main course food dish + 1 beverage
-      let p1 = 1;
-      let p2 = 2;
-      try {
-        const prodRes = await fetch(`${API_BASE}/products?limit=50`, { headers });
-        if (prodRes.ok) {
-          const prodData = await prodRes.json();
-          const prodList: Array<{ id: number; name?: string }> = Array.isArray(prodData)
-            ? prodData
-            : prodData.data || prodData.items || [];
-          if (prodList.length > 0) {
-            const isBev = (n?: string) => {
-              const s = (n || '').toLowerCase();
-              return s.includes('latte') || s.includes('cappuccino') || s.includes('coffee') ||
-                     s.includes('cafe') || s.includes('tea') || s.includes('soda') ||
-                     s.includes('juice') || s.includes('water') || s.includes('drink') ||
-                     s.includes('beer') || s.includes('wine') || s.includes('cocktail');
-            };
-            const isDessertOrApp = (n?: string) => {
-              const s = (n || '').toLowerCase();
-              return s.includes('croissant') || s.includes('cake') || s.includes('pie') ||
-                     s.includes('salad') || s.includes('soup') || s.includes('dessert');
-            };
-
-            const mainItem = prodList.find((p) => !isBev(p.name) && !isDessertOrApp(p.name)) ||
-                             prodList.find((p) => !isBev(p.name)) || prodList[0];
-            const bevItem = prodList.find((p) => isBev(p.name)) ||
-                            prodList.find((p) => p.id !== mainItem.id) || mainItem;
-
-            p1 = mainItem.id;
-            p2 = bevItem.id;
-          }
-        }
-      } catch {
-        // ignore
-      }
-
       const items = [
         { productId: p1, quantity: 1, notes: 'Extra sauce on the side' },
         { productId: p2, quantity: 1, notes: 'Light ice' },

@@ -442,10 +442,11 @@ export const MODULE_NAV_HUBS: ModuleNavHub[] = [
     items: [
       { featureId: 'loyalty-customers', label: 'Loyalty Customer Accounts', icon: 'loyalty', live: true, description: 'Manage registered loyalty members, accumulated reward balances, contact details, and customer engagement history.' },
       { featureId: 'loyalty-coupons', label: 'Loyalty Promotional Coupons', icon: 'confirmation_number', live: true, description: 'Create and issue promotional coupons, percentage discounts, minimum spend thresholds, and redemption expiry rules.' },
-      { featureId: 'loyalty-point-transactions', label: 'Loyalty Points Ledger', icon: 'toll', live: false, description: 'Audit granular points earned from checkout purchases, manual point adjustments, expiry logs, and redemption transactions.' },
-      { featureId: 'loyalty-programs', label: 'Loyalty Program Rules', icon: 'card_membership', live: false, description: 'Configure loyalty point accumulation policies, spend-to-point ratios, bonus campaigns, and partner program rules.' },
-      { featureId: 'loyalty-rewards', label: 'Redeemable Loyalty Rewards', icon: 'redeem', live: false, description: 'Manage the catalog of redeemable items, free dishes, store merchandise, and point redemption conversion rates.' },
-      { featureId: 'loyalty-rewards-redemptions', label: 'Reward Redemptions History', icon: 'savings', live: false, description: 'Track claimed customer rewards, POS voucher validations, cashier approvals, and redemption fulfillment logs.' },
+      { featureId: 'loyalty-point-transactions', label: 'Loyalty Points Ledger', icon: 'toll', live: true, description: 'Audit granular points earned from checkout purchases, manual point adjustments, expiry logs, and redemption transactions.' },
+      { featureId: 'loyalty-programs', label: 'Loyalty Program Rules', icon: 'card_membership', live: true, description: 'Configure loyalty point accumulation policies, spend-to-point ratios, bonus campaigns, and partner program rules.' },
+      { featureId: 'loyalty-rewards', label: 'Redeemable Loyalty Rewards', icon: 'redeem', live: true, description: 'Manage the catalog of redeemable items, free dishes, store merchandise, and point redemption conversion rates.' },
+      { featureId: 'loyalty-rewards-redemptions', label: 'Loyalty Rewards Redemptions', icon: 'savings', live: true, description: 'Reconcile claimed catalog rewards, redeemed point liabilities, and linked POS sales orders.' },
+      { featureId: 'loyalty-redemptions', label: 'Point Redemptions Audit', icon: 'fact_check', live: true, description: 'Track immutable POS loyalty point-to-value redemptions, authorizing cashiers, and linked orders.' },
       { featureId: 'loyalty-tiers', label: 'Customer VIP Membership Tiers', icon: 'workspace_premium', live: false, description: 'Establish progressive membership tier thresholds, exclusive dining perks, tier multipliers, and annual retention rules.' },
     ],
   },
@@ -525,6 +526,7 @@ export function subscribeAuthorizedFeatures(listener: () => void): () => void {
 const DERIVED_FEATURE_AUTHORIZATION: Record<string, string[]> = {
   'payroll-time-sync': ['payroll-entries', 'payroll-runs'],
   'payroll-tips': ['payroll-entries', 'payroll-runs'],
+  'loyalty-redemptions': ['loyalty-rewards-redemptions', 'loyalty-point-transactions'],
 };
 
 /**
